@@ -1,6 +1,6 @@
 package com.example.ui.keyboard
 
-import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -39,13 +40,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.model.BackdropFocus
 import com.example.data.model.BackdropStyle
 import com.example.data.model.KeyboardSettings
 import com.example.data.model.OneHandedSide
 import com.example.data.model.PinboardItem
 import com.example.data.model.ToolbarTool
 import com.example.data.model.TranslateTone
+import com.example.data.repository.RandomThemeRepository
 import com.example.data.repository.TranslateUiState
 
 @Composable
@@ -101,24 +105,29 @@ fun KeyboardView(
     onTranslatorPullEditorText: () -> Unit,
     onTranslatorInsert: (String) -> Unit,
     onTranslatorSaveToPinboard: (String) -> Unit,
+    systemBottomInsetDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    // Load custom photo picked via zero-permission Photo Picker safely
+    // Load custom photo picked via Photo Picker or cached random API theme backdrop safely
     val customBitmap = remember(settings.customBackdropUri, settings.backdropStyle) {
         if (settings.backdropStyle == BackdropStyle.CUSTOM_PHOTO && !settings.customBackdropUri.isNullOrBlank()) {
-            runCatching {
-                val uri = android.net.Uri.parse(settings.customBackdropUri)
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
+            RandomThemeRepository.decodeBackdropBitmap(context, settings.customBackdropUri)?.asImageBitmap()
         } else null
     }
 
+    val backdropAlignment = when (settings.backdropFocus) {
+        BackdropFocus.TOP -> Alignment.TopCenter
+        BackdropFocus.CENTER -> Alignment.Center
+        BackdropFocus.BOTTOM -> Alignment.BottomCenter
+    }
+    val blurModifier = if (settings.backdropBlurDp > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(settings.backdropBlurDp.dp)
+    } else Modifier
+
     Box(modifier = modifier.fillMaxWidth()) {
-        // Layer 1: Background (Solid / Gradient / Built-in Artwork / User Photo)
+        // Layer 1: Background (Solid / Gradient / Built-in Artwork / User Photo / Cached Random Image)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -134,19 +143,30 @@ fun KeyboardView(
                 bitmap = customBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
+                alignment = backdropAlignment,
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(androidx.compose.ui.graphics.RectangleShape)
+                    .then(blurModifier)
             )
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Color.Black.copy(alpha = settings.backdropDimAlpha.coerceIn(0f, 0.85f)))
+                    .background(
+                        (if (palette.isDark) Color.Black else Color.White)
+                            .copy(alpha = settings.backdropDimAlpha.coerceIn(0f, 0.85f))
+                    )
             )
         } else if (palette.backdropResId != null) {
             Image(
                 painter = painterResource(id = palette.backdropResId),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
+                alignment = backdropAlignment,
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(androidx.compose.ui.graphics.RectangleShape)
+                    .then(blurModifier)
             )
             Box(
                 modifier = Modifier
@@ -158,11 +178,11 @@ fun KeyboardView(
             )
         }
 
-        // Layer 2: Keyboard Content (with optional One-Handed side rail)
+        // Layer 2: Keyboard Content (with optional One-Handed side rail + exact system nav bar clearance)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = settings.bottomPaddingDp.dp)
+                .padding(bottom = settings.bottomPaddingDp.dp + systemBottomInsetDp)
         ) {
             if (settings.showToolbarStrip && activePanel != KeyboardPanel.TRANSLATOR) {
                 KeyboardToolbar(

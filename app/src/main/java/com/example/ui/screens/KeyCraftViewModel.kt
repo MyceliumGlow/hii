@@ -8,15 +8,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.content.WordSuggestions
 import com.example.data.db.KeyCraftDatabase
+import com.example.data.model.BackdropFocus
 import com.example.data.model.BackdropStyle
 import com.example.data.model.CustomThemeEntity
+import com.example.data.model.DefaultShufflerSites
 import com.example.data.model.KeyVisualStyle
 import com.example.data.model.KeyboardLayoutType
 import com.example.data.model.KeyboardSettings
+import com.example.data.model.KeyboardThemePresets
 import com.example.data.model.OneHandedSide
 import com.example.data.model.PinboardItem
+import com.example.data.model.ShufflerSite
+import com.example.data.model.ThemeBrightnessMode
 import com.example.data.model.ToolbarTool
 import com.example.data.repository.PinboardRepository
+import com.example.data.repository.RandomThemeRepository
 import com.example.data.repository.SettingsRepository
 import com.example.data.repository.TranslateUiState
 import com.example.data.repository.TranslatorRepository
@@ -40,6 +46,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     val settingsRepo = SettingsRepository(application)
     val pinboardRepo = PinboardRepository(application, database.keyCraftDao())
     private val translatorRepo = TranslatorRepository()
+    val randomThemeRepo = RandomThemeRepository(application)
     private val feedback = KeyboardFeedback(application)
 
     val settings: StateFlow<KeyboardSettings> = settingsRepo.settingsFlow
@@ -90,7 +97,11 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private val _statusBannerMessage = MutableStateFlow<String?>(null)
     val statusBannerMessage: StateFlow<String?> = _statusBannerMessage.asStateFlow()
 
+    private val _isShufflingTheme = MutableStateFlow(false)
+    val isShufflingTheme: StateFlow<Boolean> = _isShufflingTheme.asStateFlow()
+
     private var translationJob: Job? = null
+    private var shuffleJob: Job? = null
     private var lastSpaceTapTime = 0L
 
     init {
@@ -114,12 +125,12 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setKeyPage(page: KeyPage) {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         _keyPage.value = page
     }
 
     fun toggleShift() {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         _shiftState.value = when (_shiftState.value) {
             ShiftState.OFF -> ShiftState.SHIFTED
             ShiftState.SHIFTED -> ShiftState.OFF
@@ -128,7 +139,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleCapsLock() {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         _shiftState.value = if (_shiftState.value == ShiftState.CAPS_LOCK) {
             ShiftState.OFF
         } else {
@@ -137,7 +148,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cycleLayout() {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         val all = KeyboardLayoutType.entries
         val next = all[(all.indexOf(settings.value.layoutType) + 1) % all.size]
         updateSettings { it.copy(layoutType = next) }
@@ -151,7 +162,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     fun commitText(chunk: String) {
         val curSettings = settings.value
-        feedback.performKeyFeedback(curSettings, isSpecial = false)
+        feedback.performKeyFeedback(curSettings, isSpecial = false, includeHaptic = false)
 
         if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
             _translatorQuery.value = _translatorQuery.value + chunk
@@ -174,7 +185,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun commitEmoji(emoji: String) {
-        feedback.performKeyFeedback(settings.value, isSpecial = false)
+        feedback.performKeyFeedback(settings.value, isSpecial = false, includeHaptic = false)
         commitText(emoji)
         if (!settings.value.incognitoMode) {
             viewModelScope.launch { settingsRepo.recordRecentEmoji(emoji) }
@@ -183,7 +194,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     fun onSpace() {
         val curSettings = settings.value
-        feedback.performKeyFeedback(curSettings, isSpecial = true)
+        feedback.performKeyFeedback(curSettings, isSpecial = true, includeHaptic = false)
 
         if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
             _translatorQuery.value = _translatorQuery.value + " "
@@ -238,7 +249,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     fun onEnter() {
         val curSettings = settings.value
-        feedback.performKeyFeedback(curSettings, isSpecial = true)
+        feedback.performKeyFeedback(curSettings, isSpecial = true, includeHaptic = false)
         if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
             triggerTranslation()
             return
@@ -256,7 +267,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onBackspace() {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
             if (_translatorQuery.value.isNotEmpty()) {
                 _translatorQuery.value = dropLastCodePoint(_translatorQuery.value)
@@ -281,7 +292,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onDeleteWord() {
-        feedback.performKeyFeedback(settings.value, isSpecial = true)
+        feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
         if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
             _translatorQuery.value = _translatorQuery.value.trimEnd().substringBeforeLast(" ", "")
             return
@@ -459,8 +470,32 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addImagePinFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val saved = pinboardRepo.saveImageClipFromUri(uri, isPinned = true, label = "Saved image")
+            if (saved != null) {
+                showMessage("Image added to Pinboard")
+            } else {
+                showMessage("Could not import selected image")
+            }
+        }
+    }
+
+    fun copyImageClipToClipboard(item: PinboardItem) {
+        val ok = pinboardRepo.copyImageToSystemClipboard(item)
+        showMessage(if (ok) "Image copied to clipboard" else "Image file unavailable")
+    }
+
     fun pastePinboardItem(item: PinboardItem) {
-        commitText(item.content)
+        if (item.isImage) {
+            val ok = pinboardRepo.copyImageToSystemClipboard(item)
+            showMessage(
+                if (ok) "Image copied — paste directly in any app via KeyCraft IME"
+                else "Image file unavailable"
+            )
+        } else {
+            commitText(item.content)
+        }
     }
 
     fun setTranslatorQuery(text: String) {
@@ -536,38 +571,170 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveCustomBackdropFromUri(uri: Uri) {
-        val context = getApplication<Application>()
         viewModelScope.launch {
-            runCatching {
-                val targetFile = File(context.filesDir, "custom_kb_backdrop.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(targetFile).use { output -> input.copyTo(output) }
-                }
-                val savedUri = Uri.fromFile(targetFile).toString()
+            val preferDark = settings.value.brightnessMode != ThemeBrightnessMode.LIGHT
+            val result = randomThemeRepo.importGalleryBackdropAndPalette(uri, preferDark)
+            result.onSuccess { (path, palette) ->
                 updateSettings {
                     it.copy(
                         backdropStyle = BackdropStyle.CUSTOM_PHOTO,
-                        customBackdropUri = savedUri,
-                        themeId = "custom",
+                        customBackdropUri = path,
+                        themeId = "random_adaptive",
                         useDynamicColor = false,
-                        keySurfaceOpacity = it.keySurfaceOpacity.coerceAtMost(0.76f)
+                        customAccentArgb = palette.accentArgb,
+                        customOnAccentArgb = palette.onAccentArgb,
+                        customBgStartArgb = palette.bgStartArgb,
+                        customBgEndArgb = palette.bgEndArgb,
+                        customKeySurfaceArgb = palette.keySurfaceArgb,
+                        customSpecialKeyArgb = palette.specialKeyArgb,
+                        customKeyTextArgb = palette.keyTextArgb,
+                        customKeyHintArgb = palette.keyHintArgb,
+                        customThemeIsDark = palette.isDark,
+                        activeRandomTitle = "Gallery photo",
+                        activeRandomSource = "Local gallery",
+                        backdropDimAlpha = palette.recommendedDimAlpha,
+                        keySurfaceOpacity = palette.recommendedKeyOpacity
                     )
                 }
-                showMessage("Custom photo backdrop applied")
+                showMessage("Photo applied with adaptive colors")
             }.onFailure {
                 showMessage("Could not load selected image")
             }
         }
     }
 
+    fun shuffleRandomTheme() {
+        val cur = settings.value
+        if (cur.offlineOnlyMode) {
+            val saved = customThemes.value
+            if (saved.isNotEmpty()) {
+                val curIdx = saved.indexOfFirst { it.customBackdropUri != null && it.customBackdropUri == cur.customBackdropUri }
+                val next = saved[(curIdx + 1) % saved.size]
+                applyCustomTheme(next)
+            } else {
+                val presets = KeyboardThemePresets.all
+                val curIdx = presets.indexOfFirst { it.id == cur.themeId }
+                val next = presets[(curIdx + 1) % presets.size]
+                updateSettings {
+                    it.copy(
+                        themeId = next.id,
+                        useDynamicColor = next.isDynamic,
+                        backdropStyle = next.backdropStyle,
+                        keyVisualStyle = next.keyVisualStyle,
+                        keySurfaceOpacity = next.keyOpacity,
+                        backdropDimAlpha = next.dimAlpha,
+                        customAccentArgb = next.accentArgb,
+                        customBgStartArgb = next.bgStartArgb,
+                        customBgEndArgb = next.bgEndArgb,
+                        customKeySurfaceArgb = null,
+                        customSpecialKeyArgb = null,
+                        customKeyTextArgb = null,
+                        customKeyHintArgb = null,
+                        customOnAccentArgb = null,
+                        customThemeIsDark = null,
+                        activeRandomTitle = "",
+                        activeRandomSource = ""
+                    )
+                }
+                showMessage("Offline-Only: switched to ${next.name}")
+            }
+            return
+        }
+
+        if (_isShufflingTheme.value) return
+        shuffleJob?.cancel()
+        shuffleJob = viewModelScope.launch {
+            _isShufflingTheme.value = true
+            try {
+                val preferDark = cur.brightnessMode != ThemeBrightnessMode.LIGHT
+                val result = randomThemeRepo.fetchFromSites(
+                    sites = cur.shufflerSites,
+                    preferDark = preferDark,
+                    preferLandscape = cur.preferLandscapeShuffler
+                )
+                result.onSuccess { data ->
+                    val p = data.palette
+                    updateSettings {
+                        it.copy(
+                            themeId = "random_adaptive",
+                            useDynamicColor = false,
+                            backdropStyle = BackdropStyle.CUSTOM_PHOTO,
+                            customBackdropUri = data.localImagePath,
+                            customAccentArgb = p.accentArgb,
+                            customOnAccentArgb = p.onAccentArgb,
+                            customBgStartArgb = p.bgStartArgb,
+                            customBgEndArgb = p.bgEndArgb,
+                            customKeySurfaceArgb = p.keySurfaceArgb,
+                            customSpecialKeyArgb = p.specialKeyArgb,
+                            customKeyTextArgb = p.keyTextArgb,
+                            customKeyHintArgb = p.keyHintArgb,
+                            customThemeIsDark = p.isDark,
+                            activeRandomTitle = data.title,
+                            activeRandomSource = data.sourceLabel,
+                            backdropDimAlpha = p.recommendedDimAlpha,
+                            keySurfaceOpacity = p.recommendedKeyOpacity
+                        )
+                    }
+                    showMessage("Theme: ${data.sourceLabel}")
+                }.onFailure { err ->
+                    showMessage(err.message ?: "Could not fetch random image")
+                }
+            } finally {
+                _isShufflingTheme.value = false
+            }
+        }
+    }
+
+    fun toggleShufflerSite(siteId: String) {
+        updateSettings { cur ->
+            val updated = cur.shufflerSites.map { site ->
+                if (site.id == siteId) site.copy(enabled = !site.enabled) else site
+            }
+            cur.copy(shufflerSites = updated)
+        }
+    }
+
+    fun upsertShufflerSite(site: ShufflerSite) {
+        updateSettings { cur ->
+            val exists = cur.shufflerSites.any { it.id == site.id }
+            val updated = if (exists) {
+                cur.shufflerSites.map { if (it.id == site.id) site else it }
+            } else {
+                listOf(site) + cur.shufflerSites
+            }
+            cur.copy(shufflerSites = updated)
+        }
+        showMessage("Saved site \"${site.name}\"")
+    }
+
+    fun deleteShufflerSite(siteId: String) {
+        updateSettings { cur ->
+            cur.copy(shufflerSites = cur.shufflerSites.filterNot { it.id == siteId })
+        }
+        showMessage("Site removed")
+    }
+
+    fun restoreDefaultShufflerSites() {
+        updateSettings { cur ->
+            cur.copy(shufflerSites = DefaultShufflerSites.all)
+        }
+        showMessage("Restored default anime & art sites")
+    }
+
     fun saveCurrentAsCustomTheme(name: String) {
         val s = settings.value
-        val cleanName = name.trim().ifEmpty { "My Theme" }
+        val defaultName = s.activeRandomTitle.takeIf { it.isNotBlank() }?.take(28) ?: "My Theme"
+        val cleanName = name.trim().ifEmpty { defaultName }
         viewModelScope.launch {
+            val persistedPath = if (s.backdropStyle == BackdropStyle.CUSTOM_PHOTO && !s.customBackdropUri.isNullOrBlank()) {
+                randomThemeRepo.persistBackdropForSavedTheme(s.customBackdropUri) ?: s.customBackdropUri
+            } else {
+                s.customBackdropUri
+            }
             pinboardRepo.saveCustomTheme(
                 CustomThemeEntity(
                     name = cleanName,
-                    isDark = s.brightnessMode.name != "LIGHT",
+                    isDark = s.customThemeIsDark ?: (s.brightnessMode != ThemeBrightnessMode.LIGHT),
                     accentArgb = s.customAccentArgb,
                     bgStartArgb = s.customBgStartArgb,
                     bgEndArgb = s.customBgEndArgb,
@@ -576,27 +743,50 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                     keyCornerRadiusDp = s.keyCornerRadiusDp,
                     keyBordersEnabled = s.keyBordersEnabled,
                     keyOpacity = s.keySurfaceOpacity,
-                    customBackdropUri = s.customBackdropUri
+                    customBackdropUri = persistedPath,
+                    keySurfaceArgb = s.customKeySurfaceArgb,
+                    specialKeyArgb = s.customSpecialKeyArgb,
+                    keyTextArgb = s.customKeyTextArgb,
+                    keyHintArgb = s.customKeyHintArgb,
+                    onAccentArgb = s.customOnAccentArgb,
+                    sourceLabel = s.activeRandomSource,
+                    attribution = s.activeRandomTitle,
+                    backdropFocus = s.backdropFocus.name
                 )
             )
-            showMessage("Saved theme \"$cleanName\"")
+            val savedMsg = if (persistedPath != null && s.backdropStyle == BackdropStyle.CUSTOM_PHOTO) {
+                "Saved \"$cleanName\" for offline use"
+            } else {
+                "Saved theme \"$cleanName\""
+            }
+            showMessage(savedMsg)
         }
     }
 
     fun applyCustomTheme(theme: CustomThemeEntity) {
+        val hasCustomImageOrPalette = !theme.customBackdropUri.isNullOrBlank() || theme.keySurfaceArgb != null
         updateSettings {
             it.copy(
-                themeId = "custom",
+                themeId = if (hasCustomImageOrPalette) "random_adaptive" else "custom",
                 useDynamicColor = false,
                 customAccentArgb = theme.accentArgb,
+                customOnAccentArgb = theme.onAccentArgb,
                 customBgStartArgb = theme.bgStartArgb,
                 customBgEndArgb = theme.bgEndArgb,
+                customKeySurfaceArgb = theme.keySurfaceArgb,
+                customSpecialKeyArgb = theme.specialKeyArgb,
+                customKeyTextArgb = theme.keyTextArgb,
+                customKeyHintArgb = theme.keyHintArgb,
+                customThemeIsDark = theme.isDark,
                 backdropStyle = runCatching { BackdropStyle.valueOf(theme.backdropStyleName) }.getOrDefault(BackdropStyle.SOLID),
+                backdropFocus = runCatching { BackdropFocus.valueOf(theme.backdropFocus) }.getOrDefault(BackdropFocus.CENTER),
                 keyVisualStyle = runCatching { KeyVisualStyle.valueOf(theme.keyStyleName) }.getOrDefault(KeyVisualStyle.ROUNDED),
                 keyCornerRadiusDp = theme.keyCornerRadiusDp,
                 keyBordersEnabled = theme.keyBordersEnabled,
                 keySurfaceOpacity = theme.keyOpacity,
-                customBackdropUri = theme.customBackdropUri
+                customBackdropUri = theme.customBackdropUri,
+                activeRandomSource = theme.sourceLabel,
+                activeRandomTitle = theme.attribution
             )
         }
         showMessage("Applied \"${theme.name}\"")

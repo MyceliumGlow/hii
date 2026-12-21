@@ -9,7 +9,7 @@ import com.example.data.model.PinboardItem
 
 @Database(
     entities = [PinboardItem::class, CustomThemeEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KeyCraftDatabase : RoomDatabase() {

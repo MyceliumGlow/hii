@@ -38,7 +38,9 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +94,7 @@ fun PlaygroundScreen(
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val isTypingWord by viewModel.isTypingWord.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
+    val isShufflingTheme by viewModel.isShufflingTheme.collectAsStateWithLifecycle()
 
     val palette = rememberResolvedKeyboardPalette(settings)
     var isListeningVoice by remember { mutableStateOf(false) }
@@ -457,6 +460,33 @@ fun PlaygroundScreen(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = !isShufflingTheme) { viewModel.shuffleRandomTheme() }
+                        .testTag("playground_shuffle_theme_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isShufflingTheme) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = "Shuffle random theme",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable(onClick = onNavigateToCustomize)
@@ -555,6 +585,7 @@ fun PlaygroundScreen(
                         viewModel.toggleOneHandedMode()
                         viewModel.setActivePanel(KeyboardPanel.KEYS)
                     }
+                    ToolbarTool.SHUFFLE_THEME -> viewModel.shuffleRandomTheme()
                     ToolbarTool.THEME -> onNavigateToThemes()
                     ToolbarTool.SETTINGS -> onNavigateToCustomize()
                     ToolbarTool.VOICE -> onVoiceTap()

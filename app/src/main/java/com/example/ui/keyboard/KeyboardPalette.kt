@@ -25,6 +25,7 @@ data class ResolvedKeyboardPalette(
     val keySurface: Color,
     val keyPressed: Color,
     val specialKey: Color,
+    val subtleKey: Color,
     val keyText: Color,
     val keyHint: Color,
     val accent: Color,
@@ -72,14 +73,13 @@ fun rememberResolvedKeyboardPalette(
 
     val opacity = settings.keySurfaceOpacity.coerceIn(0.18f, 1f)
 
+    val isRandomAdaptive = settings.themeId == "random_adaptive"
+
     // Material You dynamic mode pulls live Android 12+ wallpaper colors from MaterialTheme.colorScheme
-    if (settings.themeId == "dynamic_you" || settings.useDynamicColor && preset.isDynamic) {
+    if (settings.themeId == "dynamic_you" || (settings.useDynamicColor && preset.isDynamic)) {
         val bgBase = when {
             isAmoled -> Color(0xFF000000)
-            effectiveDark -> colorScheme.surfaceContainerLowest.let {
-                // Soft deep graphite matching Material You Gboard
-                if (it.red < 0.06f) Color(0xFF191A1E) else it
-            }
+            effectiveDark -> lerpColor(colorScheme.surfaceContainerLowest, colorScheme.surfaceContainerLow, 0.72f)
             else -> colorScheme.surfaceContainerHigh
         }
         val bgEnd = when {
@@ -88,14 +88,19 @@ fun rememberResolvedKeyboardPalette(
             else -> bgBase
         }
         val rawKey = when {
-            isAmoled -> Color(0xFF1F2026)
-            effectiveDark -> Color(0xFF35373E)
+            isAmoled -> lerpColor(Color(0xFF1A1C21), colorScheme.primary, 0.08f)
+            effectiveDark -> lerpColor(colorScheme.surfaceContainerHigh, colorScheme.surfaceContainerHighest, 0.75f)
             else -> colorScheme.surfaceContainerLowest
         }
         val rawSpecial = when {
-            isAmoled -> Color(0xFF282D3B)
-            effectiveDark -> colorScheme.secondaryContainer.copy(alpha = 0.88f)
-            else -> colorScheme.primaryContainer.copy(alpha = 0.82f)
+            isAmoled -> lerpColor(Color(0xFF232834), colorScheme.secondaryContainer, 0.45f)
+            effectiveDark -> colorScheme.secondaryContainer
+            else -> colorScheme.primaryContainer.copy(alpha = 0.9f)
+        }
+        val rawSubtle = when {
+            isAmoled -> Color(0xFF131419)
+            effectiveDark -> lerpColor(bgBase, rawKey, 0.45f)
+            else -> colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
         }
         val accent = when {
             effectiveDark -> colorScheme.secondaryContainer
@@ -113,14 +118,15 @@ fun rememberResolvedKeyboardPalette(
             bgStart = bgBase,
             bgEnd = bgEnd,
             keySurface = if (hasPhotoBackdrop) rawKey.copy(alpha = opacity * 0.84f) else rawKey.copy(alpha = opacity),
-            keyPressed = colorScheme.primary.copy(alpha = if (effectiveDark) 0.30f else 0.18f),
+            keyPressed = colorScheme.primary.copy(alpha = if (effectiveDark) 0.36f else 0.22f),
             specialKey = if (hasPhotoBackdrop) rawSpecial.copy(alpha = opacity * 0.88f) else rawSpecial.copy(alpha = opacity),
+            subtleKey = if (hasPhotoBackdrop) rawSubtle.copy(alpha = opacity * 0.78f) else rawSubtle.copy(alpha = opacity),
             keyText = text,
             keyHint = hint,
             accent = if (hasPhotoBackdrop) colorScheme.primary else accent,
             onAccent = if (hasPhotoBackdrop) colorScheme.onPrimary else onAccent,
-            keyBorder = if (effectiveDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f),
-            toolbarIcon = colorScheme.onSurface.copy(alpha = 0.86f),
+            keyBorder = if (effectiveDark) colorScheme.outlineVariant.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.08f),
+            toolbarIcon = text.copy(alpha = 0.9f),
             panelSurface = bgBase,
             backdropResId = backdropRes,
             backdropDimAlpha = if (hasPhotoBackdrop) settings.backdropDimAlpha else 0f,
@@ -128,30 +134,36 @@ fun rememberResolvedKeyboardPalette(
         )
     }
 
-    // Custom theme mode
-    if (settings.themeId == "custom") {
+    // Custom / Random Adaptive image theme mode
+    if (settings.themeId == "custom" || isRandomAdaptive) {
         val accent = Color(settings.customAccentArgb)
-        val onAccent = if (accent.luminance() > 0.45f) Color(0xFF121318) else Color(0xFFFFFFFF)
+        val onAccent = settings.customOnAccentArgb?.let { Color(it) }
+            ?: if (accent.luminance() > 0.45f) Color(0xFF121318) else Color(0xFFFFFFFF)
         val bgStart = if (isAmoled) Color(0xFF000000) else Color(settings.customBgStartArgb)
         val bgEnd = if (isAmoled) Color(0xFF09090D) else Color(settings.customBgEndArgb)
-        val darkText = bgStart.luminance() > 0.45f && !effectiveDark
-        val keyRaw = if (darkText) Color.White else if (isAmoled) Color(0xFF191B22) else Color(0xFF282D3A)
-        val specialRaw = if (darkText) accent.copy(alpha = 0.18f) else accent.copy(alpha = 0.28f)
-        val text = if (darkText) Color(0xFF1A1C22) else Color(0xFFF2F4F8)
-        val hint = text.copy(alpha = 0.62f)
+        val themeIsDark = settings.customThemeIsDark ?: (bgStart.luminance() < 0.45f || effectiveDark)
+        val keyRaw = settings.customKeySurfaceArgb?.let { Color(it) }
+            ?: if (!themeIsDark) Color.White else if (isAmoled) Color(0xFF191B22) else lerpColor(bgStart, Color.White, 0.14f)
+        val specialRaw = settings.customSpecialKeyArgb?.let { Color(it) }
+            ?: if (!themeIsDark) accent.copy(alpha = 0.22f) else lerpColor(bgStart, accent, 0.36f)
+        val text = settings.customKeyTextArgb?.let { Color(it) }
+            ?: if (!themeIsDark) Color(0xFF1A1C22) else Color(0xFFF2F4F8)
+        val hint = settings.customKeyHintArgb?.let { Color(it) } ?: text.copy(alpha = 0.72f)
+        val subtleRaw = lerpColor(bgStart, keyRaw, 0.45f)
         return ResolvedKeyboardPalette(
-            isDark = !darkText,
+            isDark = themeIsDark,
             bgStart = bgStart,
             bgEnd = bgEnd,
-            keySurface = keyRaw.copy(alpha = opacity),
-            keyPressed = accent.copy(alpha = 0.35f),
-            specialKey = specialRaw.copy(alpha = opacity.coerceAtLeast(0.45f)),
+            keySurface = keyRaw.copy(alpha = if (hasPhotoBackdrop) opacity.coerceIn(0.45f, 0.92f) else opacity),
+            keyPressed = accent.copy(alpha = 0.44f),
+            specialKey = specialRaw.copy(alpha = if (hasPhotoBackdrop) opacity.coerceIn(0.55f, 0.94f) else opacity.coerceAtLeast(0.65f)),
+            subtleKey = subtleRaw.copy(alpha = if (hasPhotoBackdrop) opacity.coerceIn(0.4f, 0.85f) else opacity),
             keyText = text,
             keyHint = hint,
             accent = accent,
             onAccent = onAccent,
-            keyBorder = if (darkText) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.14f),
-            toolbarIcon = hint,
+            keyBorder = if (!themeIsDark) Color.Black.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.12f),
+            toolbarIcon = text.copy(alpha = 0.9f),
             panelSurface = bgStart,
             backdropResId = backdropRes,
             backdropDimAlpha = if (hasPhotoBackdrop) settings.backdropDimAlpha else 0f,
@@ -176,6 +188,7 @@ fun rememberResolvedKeyboardPalette(
         keySurface = keySurface,
         keyPressed = accent.copy(alpha = 0.28f),
         specialKey = specialKey,
+        subtleKey = if (preset.isDark || isAmoled) bgStart.copy(alpha = 0.92f).let { Color(preset.keySurfaceArgb).copy(alpha = opacity * 0.65f) } else specialKey.copy(alpha = opacity * 0.72f),
         keyText = text,
         keyHint = hint,
         accent = accent,
@@ -186,5 +199,15 @@ fun rememberResolvedKeyboardPalette(
         backdropResId = backdropRes,
         backdropDimAlpha = if (hasPhotoBackdrop) settings.backdropDimAlpha else 0f,
         fontFamily = fontFamily
+    )
+}
+
+private fun lerpColor(start: Color, end: Color, fraction: Float): Color {
+    val t = fraction.coerceIn(0f, 1f)
+    return Color(
+        red = start.red + (end.red - start.red) * t,
+        green = start.green + (end.green - start.green) * t,
+        blue = start.blue + (end.blue - start.blue) * t,
+        alpha = start.alpha + (end.alpha - start.alpha) * t
     )
 }

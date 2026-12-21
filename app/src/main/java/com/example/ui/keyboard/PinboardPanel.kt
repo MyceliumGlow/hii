@@ -1,5 +1,7 @@
 package com.example.ui.keyboard
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,11 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -42,12 +46,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.PinboardItem
+import java.io.File
 
 @Composable
 fun PinboardPanel(
@@ -160,7 +168,7 @@ fun PinboardPanel(
                         fontFamily = palette.fontFamily
                     )
                     Text(
-                        text = "Copy text anywhere or tap + to pin snippets",
+                        text = "Copy text or images anywhere, or tap + to pin",
                         color = palette.keyHint,
                         fontSize = 12.sp,
                         fontFamily = palette.fontFamily
@@ -176,64 +184,140 @@ fun PinboardPanel(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(items, key = { it.id }) { item ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.keySurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (item.isPinned) palette.accent.copy(alpha = 0.55f) else palette.keyBorder,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .clickable { onPasteItem(item) }
-                            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
-                            .testTag("pinboard_panel_item_${item.id}")
-                    ) {
-                        if (item.shortcut.isNotBlank()) {
-                            Text(
-                                text = item.shortcut,
-                                color = palette.accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
+                    if (item.isImage) {
+                        val thumb = remember(item.imagePath) {
+                            item.imagePath?.let { path ->
+                                val f = File(path)
+                                if (f.exists()) {
+                                    runCatching {
+                                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                                        BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+                                    }.getOrNull()
+                                } else null
+                            }
                         }
-                        Text(
-                            text = item.content,
-                            color = palette.keyText,
-                            fontSize = 13.sp,
-                            fontFamily = palette.fontFamily,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 17.sp
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(106.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.keySurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (item.isPinned) palette.accent.copy(alpha = 0.7f) else palette.keyBorder,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onPasteItem(item) }
+                                .testTag("pinboard_panel_item_${item.id}")
                         ) {
-                            IconButton(
-                                onClick = { onTogglePin(item) },
-                                modifier = Modifier.testTag("pinboard_pin_${item.id}")
-                            ) {
+                            if (thumb != null) {
+                                Image(
+                                    bitmap = thumb,
+                                    contentDescription = item.label.ifBlank { "Copied image" },
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = if (item.isPinned) "Unpin" else "Pin",
-                                    tint = if (item.isPinned) palette.accent else palette.keyHint.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = palette.keyHint,
+                                    modifier = Modifier.align(Alignment.Center)
                                 )
                             }
-                            IconButton(
-                                onClick = { onDeleteItem(item.id) },
-                                modifier = Modifier.testTag("pinboard_del_${item.id}")
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete clip",
-                                    tint = palette.keyHint.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(16.dp)
+                                IconButton(
+                                    onClick = { onTogglePin(item) },
+                                    modifier = Modifier.testTag("pinboard_pin_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = if (item.isPinned) "Unpin" else "Pin",
+                                        tint = if (item.isPinned) palette.accent else Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteItem(item.id) },
+                                    modifier = Modifier.testTag("pinboard_del_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete image clip",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.keySurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (item.isPinned) palette.accent.copy(alpha = 0.55f) else palette.keyBorder,
+                                    shape = RoundedCornerShape(14.dp)
                                 )
+                                .clickable { onPasteItem(item) }
+                                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
+                                .testTag("pinboard_panel_item_${item.id}")
+                        ) {
+                            if (item.shortcut.isNotBlank()) {
+                                Text(
+                                    text = item.shortcut,
+                                    color = palette.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = item.content,
+                                color = palette.keyText,
+                                fontSize = 13.sp,
+                                fontFamily = palette.fontFamily,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 17.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onTogglePin(item) },
+                                    modifier = Modifier.testTag("pinboard_pin_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = if (item.isPinned) "Unpin" else "Pin",
+                                        tint = if (item.isPinned) palette.accent else palette.keyHint.copy(alpha = 0.55f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteItem(item.id) },
+                                    modifier = Modifier.testTag("pinboard_del_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete clip",
+                                        tint = palette.keyHint.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }

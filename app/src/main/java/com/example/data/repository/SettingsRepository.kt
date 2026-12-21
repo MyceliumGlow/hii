@@ -10,17 +10,24 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.BackdropFocus
 import com.example.data.model.BackdropStyle
+import com.example.data.model.DefaultShufflerSites
 import com.example.data.model.EmojiSizeOption
+import com.example.data.model.ImageApiSource
 import com.example.data.model.KeyFontChoice
 import com.example.data.model.KeyVisualStyle
 import com.example.data.model.KeyboardLayoutType
 import com.example.data.model.KeyboardSettings
 import com.example.data.model.OneHandedSide
+import com.example.data.model.ShufflerSite
+import com.example.data.model.ShufflerSiteKind
 import com.example.data.model.ThemeBrightnessMode
 import com.example.data.model.TranslateTone
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.keyCraftDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "keycraft_settings"
@@ -42,7 +49,20 @@ class SettingsRepository(private val context: Context) {
         val ACCENT_SPACE = booleanPreferencesKey("accent_space")
         val PILL_CORNER_KEYS = booleanPreferencesKey("pill_corner_keys")
         val BACKDROP_STYLE = stringPreferencesKey("backdrop_style")
+        val BACKDROP_FOCUS = stringPreferencesKey("backdrop_focus")
+        val BACKDROP_BLUR = floatPreferencesKey("backdrop_blur")
         val CUSTOM_BACKDROP_URI = stringPreferencesKey("custom_backdrop_uri")
+        val CUSTOM_KEY_SURFACE = longPreferencesKey("custom_key_surface")
+        val CUSTOM_SPECIAL_KEY = longPreferencesKey("custom_special_key")
+        val CUSTOM_KEY_TEXT = longPreferencesKey("custom_key_text")
+        val CUSTOM_KEY_HINT = longPreferencesKey("custom_key_hint")
+        val CUSTOM_ON_ACCENT = longPreferencesKey("custom_on_accent")
+        val CUSTOM_THEME_DARK = booleanPreferencesKey("custom_theme_dark")
+        val ACTIVE_RANDOM_TITLE = stringPreferencesKey("active_random_title")
+        val ACTIVE_RANDOM_SOURCE = stringPreferencesKey("active_random_source")
+        val IMAGE_API_SOURCE = stringPreferencesKey("image_api_source")
+        val SHUFFLER_SITES_JSON = stringPreferencesKey("shuffler_sites_json")
+        val PREFER_LANDSCAPE_SHUFFLER = booleanPreferencesKey("prefer_landscape_shuffler")
         val BACKDROP_DIM = floatPreferencesKey("backdrop_dim")
         val KEY_OPACITY = floatPreferencesKey("key_opacity")
 
@@ -133,7 +153,23 @@ class SettingsRepository(private val context: Context) {
             pillCornerActionKeys = prefs[Keys.PILL_CORNER_KEYS] ?: defaults.pillCornerActionKeys,
             backdropStyle = prefs[Keys.BACKDROP_STYLE]?.let { runCatching { BackdropStyle.valueOf(it) }.getOrNull() }
                 ?: defaults.backdropStyle,
+            backdropFocus = prefs[Keys.BACKDROP_FOCUS]?.let { runCatching { BackdropFocus.valueOf(it) }.getOrNull() }
+                ?: defaults.backdropFocus,
+            backdropBlurDp = prefs[Keys.BACKDROP_BLUR] ?: defaults.backdropBlurDp,
             customBackdropUri = prefs[Keys.CUSTOM_BACKDROP_URI]?.takeIf { it.isNotBlank() },
+            customKeySurfaceArgb = prefs[Keys.CUSTOM_KEY_SURFACE],
+            customSpecialKeyArgb = prefs[Keys.CUSTOM_SPECIAL_KEY],
+            customKeyTextArgb = prefs[Keys.CUSTOM_KEY_TEXT],
+            customKeyHintArgb = prefs[Keys.CUSTOM_KEY_HINT],
+            customOnAccentArgb = prefs[Keys.CUSTOM_ON_ACCENT],
+            customThemeIsDark = prefs[Keys.CUSTOM_THEME_DARK],
+            activeRandomTitle = prefs[Keys.ACTIVE_RANDOM_TITLE] ?: "",
+            activeRandomSource = prefs[Keys.ACTIVE_RANDOM_SOURCE] ?: "",
+            imageApiSource = prefs[Keys.IMAGE_API_SOURCE]?.let { runCatching { ImageApiSource.valueOf(it) }.getOrNull() }
+                ?: defaults.imageApiSource,
+            shufflerSites = prefs[Keys.SHUFFLER_SITES_JSON]?.let { decodeShufflerSites(it) }
+                ?: defaults.shufflerSites,
+            preferLandscapeShuffler = prefs[Keys.PREFER_LANDSCAPE_SHUFFLER] ?: defaults.preferLandscapeShuffler,
             backdropDimAlpha = prefs[Keys.BACKDROP_DIM] ?: defaults.backdropDimAlpha,
             keySurfaceOpacity = prefs[Keys.KEY_OPACITY] ?: defaults.keySurfaceOpacity,
             layoutType = prefs[Keys.LAYOUT_TYPE]?.let { runCatching { KeyboardLayoutType.valueOf(it) }.getOrNull() }
@@ -208,11 +244,24 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.ACCENT_SPACE] = s.accentSpacebarPill
         prefs[Keys.PILL_CORNER_KEYS] = s.pillCornerActionKeys
         prefs[Keys.BACKDROP_STYLE] = s.backdropStyle.name
+        prefs[Keys.BACKDROP_FOCUS] = s.backdropFocus.name
+        prefs[Keys.BACKDROP_BLUR] = s.backdropBlurDp
         if (s.customBackdropUri != null) {
             prefs[Keys.CUSTOM_BACKDROP_URI] = s.customBackdropUri
         } else {
             prefs.remove(Keys.CUSTOM_BACKDROP_URI)
         }
+        if (s.customKeySurfaceArgb != null) prefs[Keys.CUSTOM_KEY_SURFACE] = s.customKeySurfaceArgb else prefs.remove(Keys.CUSTOM_KEY_SURFACE)
+        if (s.customSpecialKeyArgb != null) prefs[Keys.CUSTOM_SPECIAL_KEY] = s.customSpecialKeyArgb else prefs.remove(Keys.CUSTOM_SPECIAL_KEY)
+        if (s.customKeyTextArgb != null) prefs[Keys.CUSTOM_KEY_TEXT] = s.customKeyTextArgb else prefs.remove(Keys.CUSTOM_KEY_TEXT)
+        if (s.customKeyHintArgb != null) prefs[Keys.CUSTOM_KEY_HINT] = s.customKeyHintArgb else prefs.remove(Keys.CUSTOM_KEY_HINT)
+        if (s.customOnAccentArgb != null) prefs[Keys.CUSTOM_ON_ACCENT] = s.customOnAccentArgb else prefs.remove(Keys.CUSTOM_ON_ACCENT)
+        if (s.customThemeIsDark != null) prefs[Keys.CUSTOM_THEME_DARK] = s.customThemeIsDark else prefs.remove(Keys.CUSTOM_THEME_DARK)
+        prefs[Keys.ACTIVE_RANDOM_TITLE] = s.activeRandomTitle
+        prefs[Keys.ACTIVE_RANDOM_SOURCE] = s.activeRandomSource
+        prefs[Keys.IMAGE_API_SOURCE] = s.imageApiSource.name
+        prefs[Keys.SHUFFLER_SITES_JSON] = encodeShufflerSites(s.shufflerSites)
+        prefs[Keys.PREFER_LANDSCAPE_SHUFFLER] = s.preferLandscapeShuffler
         prefs[Keys.BACKDROP_DIM] = s.backdropDimAlpha
         prefs[Keys.KEY_OPACITY] = s.keySurfaceOpacity
         prefs[Keys.LAYOUT_TYPE] = s.layoutType.name
@@ -254,5 +303,51 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.TRANSLATE_TONE] = s.translateTone.name
         prefs[Keys.AUTO_SAVE_TRANSLATIONS] = s.autoSaveTranslations
         prefs[Keys.PINNED_TOOLS] = s.pinnedToolbarTools.joinToString(",")
+    }
+
+    private fun encodeShufflerSites(sites: List<ShufflerSite>): String {
+        val arr = JSONArray()
+        sites.forEach { site ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", site.id)
+                    put("name", site.name)
+                    put("kind", site.kind.name)
+                    put("endpoint", site.endpoint)
+                    put("tags", site.tags)
+                    put("jsonFieldHint", site.jsonFieldHint)
+                    put("enabled", site.enabled)
+                    put("isBuiltIn", site.isBuiltIn)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeShufflerSites(raw: String): List<ShufflerSite>? {
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<ShufflerSite>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val kind = runCatching { ShufflerSiteKind.valueOf(obj.optString("kind")) }.getOrNull()
+                    ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val name = obj.optString("name").ifBlank { kind.displayName }
+                out.add(
+                    ShufflerSite(
+                        id = id,
+                        name = name,
+                        kind = kind,
+                        endpoint = obj.optString("endpoint"),
+                        tags = obj.optString("tags"),
+                        jsonFieldHint = obj.optString("jsonFieldHint"),
+                        enabled = obj.optBoolean("enabled", true),
+                        isBuiltIn = obj.optBoolean("isBuiltIn", false)
+                    )
+                )
+            }
+            out
+        }.getOrNull()
     }
 }

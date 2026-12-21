@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,11 +27,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -51,16 +58,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.PinboardItem
+import java.io.File
 
 private enum class PinFilter(val label: String) {
     ALL("All"),
     PINNED("Pinned"),
+    IMAGES("Images"),
     SNIPPETS("Snippets"),
     HISTORY("Recent")
 }
@@ -79,11 +90,21 @@ fun PinboardScreen(
     var showEditorDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<PinboardItem?>(null) }
 
+    // Zero-permission Android Photo Picker to save images straight into Pinboard
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.addImagePinFromUri(uri)
+        }
+    }
+
     val filtered = remember(allItems, filter, searchQuery) {
         allItems.filter { item ->
             val matchesFilter = when (filter) {
                 PinFilter.ALL -> true
                 PinFilter.PINNED -> item.isPinned
+                PinFilter.IMAGES -> item.isImage
                 PinFilter.SNIPPETS -> item.isSnippet || item.shortcut.isNotBlank()
                 PinFilter.HISTORY -> !item.isPinned && !item.isSnippet
             }
@@ -126,7 +147,7 @@ fun PinboardScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Pinned clips, reusable /shortcut snippets & clipboard history",
+                        text = "Pinned text, copied images, reusable /shortcuts & history",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -148,7 +169,7 @@ fun PinboardScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Auto-Save Clipboard", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Capture copied text locally (passwords ignored)",
+                                    "Capture copied text & images locally (passwords ignored)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -169,8 +190,22 @@ fun PinboardScreen(
                                     .testTag("pinboard_capture_button")
                             ) {
                                 Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Grab Clip")
+                                Spacer(Modifier.width(4.dp))
+                                Text("Grab", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    imagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pinboard_add_image_button")
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Image", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = viewModel::clearUnpinnedClips,
@@ -179,8 +214,8 @@ fun PinboardScreen(
                                     .testTag("pinboard_clear_history_button")
                             ) {
                                 Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Clear Recent")
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear", maxLines = 1)
                             }
                         }
                     }
@@ -192,7 +227,7 @@ fun PinboardScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search clips or /shortcuts…") },
+                    placeholder = { Text("Search clips, images or /shortcuts…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -245,7 +280,7 @@ fun PinboardScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Tap + to save a pinned snippet or copy text anywhere on your device.",
+                                text = "Tap + to save a snippet, tap Image to pin a photo, or copy text/images anywhere.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -258,10 +293,18 @@ fun PinboardScreen(
                         item = item,
                         onInsert = { onPasteToPlayground(item) },
                         onTogglePin = { viewModel.togglePinItem(item) },
-                        onCopy = { viewModel.pinboardRepo.copyToSystemClipboard(item.content) },
+                        onCopy = {
+                            if (item.isImage) {
+                                viewModel.copyImageClipToClipboard(item)
+                            } else {
+                                viewModel.pinboardRepo.copyToSystemClipboard(item.content)
+                            }
+                        },
                         onEdit = {
-                            editingItem = item
-                            showEditorDialog = true
+                            if (!item.isImage) {
+                                editingItem = item
+                                showEditorDialog = true
+                            }
                         },
                         onDelete = { viewModel.deletePinItem(item.id) }
                     )
@@ -364,13 +407,21 @@ private fun PinboardListCard(
     ) {
         Column(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (item.label.isNotBlank() || item.shortcut.isNotBlank()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (item.isImage) {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     if (item.label.isNotBlank()) {
                         Text(
                             text = item.label,
@@ -396,13 +447,38 @@ private fun PinboardListCard(
                 }
             }
 
-            Text(
-                text = item.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (item.isImage) {
+                val bitmap = remember(item.imagePath) {
+                    item.imagePath?.let { path ->
+                        if (File(path).exists()) {
+                            runCatching {
+                                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                                BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+                            }.getOrNull()
+                        } else null
+                    }
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = item.label.ifBlank { "Saved image clip" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .padding(end = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
+            } else {
+                Text(
+                    text = item.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -420,18 +496,20 @@ private fun PinboardListCard(
                 IconButton(onClick = onCopy) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy to clipboard",
+                        contentDescription = if (item.isImage) "Copy image to clipboard" else "Copy to clipboard",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Edit clip",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                if (!item.isImage) {
+                    IconButton(onClick = onEdit) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit clip",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onDelete) {
                     Icon(

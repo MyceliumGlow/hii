@@ -31,7 +31,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -85,26 +85,39 @@ fun KeyboardToolbar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left iconic flat 2x2 rounded-square grid button (exact Gboard look)
-        IconButton(
-            onClick = {
-                if (activePanel == KeyboardPanel.KEYS) {
-                    onTogglePanel(KeyboardPanel.TOOLS)
-                } else {
-                    onTogglePanel(KeyboardPanel.KEYS)
-                }
-            },
-            modifier = Modifier.testTag("toolbar_menu_button")
-        ) {
-            Icon(
-                imageVector = if (activePanel != KeyboardPanel.KEYS) {
-                    Icons.Rounded.KeyboardArrowLeft
-                } else {
-                    Icons.Rounded.GridView
+        Box(contentAlignment = Alignment.Center) {
+            IconButton(
+                onClick = {
+                    if (activePanel == KeyboardPanel.KEYS) {
+                        onTogglePanel(KeyboardPanel.TOOLS)
+                    } else {
+                        onTogglePanel(KeyboardPanel.KEYS)
+                    }
                 },
-                contentDescription = if (activePanel != KeyboardPanel.KEYS) "Back to keys" else "Open keyboard tools",
-                tint = palette.keyText,
-                modifier = Modifier.size(24.dp)
-            )
+                modifier = Modifier.testTag("toolbar_menu_button")
+            ) {
+                Icon(
+                    imageVector = if (activePanel != KeyboardPanel.KEYS) {
+                        Icons.Rounded.KeyboardArrowLeft
+                    } else {
+                        Icons.Rounded.GridView
+                    },
+                    contentDescription = if (activePanel != KeyboardPanel.KEYS) "Back to keys" else "Open keyboard tools",
+                    tint = palette.keyText,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+            // Subtle privacy status dot anchored cleanly on the grid button so it never overlaps tool icons
+            if (settings.incognitoMode || settings.offlineOnlyMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                )
+            }
         }
 
         // Center area: word suggestions (3 columns with vertical hairlines) OR pinned tool icons
@@ -117,18 +130,13 @@ fun KeyboardToolbar(
                 .fillMaxHeight()
         ) { showSuggestions ->
             if (showSuggestions) {
-                // Reorder so top completion sits prominently in the middle column like modern Gboard
-                val ordered = when {
-                    suggestions.size >= 3 -> listOf(suggestions[0], suggestions[1], suggestions[2])
-                    else -> suggestions
-                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ordered.forEachIndexed { index, suggestion ->
+                    suggestions.forEachIndexed { index, suggestion ->
                         if (index > 0) {
                             VerticalDivider(
                                 modifier = Modifier.height(22.dp),
@@ -136,7 +144,7 @@ fun KeyboardToolbar(
                                 color = palette.keyText.copy(alpha = 0.22f)
                             )
                         }
-                        val isCenterFocus = ordered.size == 3 && index == 1
+                        val isCenterFocus = suggestions.size == 3 && index == 1
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -148,10 +156,10 @@ fun KeyboardToolbar(
                         ) {
                             Text(
                                 text = suggestion,
-                                color = if (isCenterFocus || ordered.size < 3 && index == 0) {
+                                color = if (isCenterFocus || suggestions.size < 3 && index == 0) {
                                     palette.keyText
                                 } else {
-                                    palette.keyText.copy(alpha = 0.88f)
+                                    palette.keyText.copy(alpha = 0.86f)
                                 },
                                 fontSize = 16.sp,
                                 fontFamily = palette.fontFamily,
@@ -174,12 +182,12 @@ fun KeyboardToolbar(
                             ToolbarTool.THEME
                         )
                     }
+                    .take(5)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight()
-                        .horizontalScroll(rememberScrollState()),
+                        .fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
@@ -193,18 +201,20 @@ fun KeyboardToolbar(
                             ToolbarTool.INCOGNITO -> settings.incognitoMode
                             else -> false
                         }
-                        IconButton(
-                            onClick = { onToolbarToolTap(tool) },
-                            modifier = Modifier.testTag("toolbar_tool_${tool.id}")
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable { onToolbarToolTap(tool) }
+                                .testTag("toolbar_tool_${tool.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (isActive) palette.accent
-                                        else Color.Transparent
-                                    ),
+                                    .background(if (isActive) palette.accent else Color.Transparent),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -217,23 +227,6 @@ fun KeyboardToolbar(
                         }
                     }
                 }
-            }
-        }
-
-        // Subtle privacy shield indicator when incognito or offline-only mode is active
-        if (settings.incognitoMode || settings.offlineOnlyMode) {
-            Box(
-                modifier = Modifier
-                    .padding(end = 2.dp)
-                    .size(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (settings.incognitoMode) Icons.Rounded.VisibilityOff else Icons.Rounded.Shield,
-                    contentDescription = "Privacy mode active",
-                    tint = palette.keyHint,
-                    modifier = Modifier.size(14.dp)
-                )
             }
         }
 
@@ -265,6 +258,7 @@ fun toolbarToolIcon(tool: ToolbarTool): ImageVector = when (tool) {
     ToolbarTool.PINBOARD -> Icons.Rounded.ContentPaste
     ToolbarTool.EMOJI -> Icons.Rounded.EmojiEmotions
     ToolbarTool.TEXT_EDIT -> Icons.Rounded.OpenWith
+    ToolbarTool.SHUFFLE_THEME -> Icons.Rounded.Shuffle
     ToolbarTool.ONE_HANDED -> Icons.Rounded.Smartphone
     ToolbarTool.THEME -> Icons.Rounded.Palette
     ToolbarTool.VOICE -> Icons.Rounded.Mic

@@ -29,6 +29,12 @@ interface KeyCraftDao {
     @Query("UPDATE pinboard_items SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean)
 
+    @Query("SELECT * FROM pinboard_items WHERE id = :id LIMIT 1")
+    suspend fun findPinboardById(id: Long): PinboardItem?
+
+    @Query("SELECT * FROM pinboard_items WHERE isPinned = 0 AND isSnippet = 0")
+    suspend fun getUnpinnedItems(): List<PinboardItem>
+
     @Query("DELETE FROM pinboard_items WHERE id = :id")
     suspend fun deletePinboardById(id: Long)
 
@@ -40,6 +46,9 @@ interface KeyCraftDao {
 
     @Query("SELECT * FROM custom_themes ORDER BY createdAt DESC")
     fun observeCustomThemes(): Flow<List<CustomThemeEntity>>
+
+    @Query("SELECT * FROM custom_themes WHERE id = :id LIMIT 1")
+    suspend fun findCustomThemeById(id: Long): CustomThemeEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomTheme(theme: CustomThemeEntity): Long

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,9 +30,12 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,10 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -62,13 +69,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.BackdropFocus
 import com.example.data.model.BackdropStyle
 import com.example.data.model.CustomThemeEntity
+import com.example.data.model.ImageApiSource
 import com.example.data.model.KeyVisualStyle
 import com.example.data.model.KeyboardSettings
 import com.example.data.model.KeyboardThemePreset
 import com.example.data.model.KeyboardThemePresets
 import com.example.data.model.ThemeBrightnessMode
+import com.example.data.repository.RandomThemeRepository
 import com.example.ui.keyboard.rememberResolvedKeyboardPalette
 
 @Composable
@@ -76,11 +86,27 @@ fun ThemesScreen(
     viewModel: KeyCraftViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customThemes by viewModel.customThemes.collectAsStateWithLifecycle()
+    val isShufflingTheme by viewModel.isShufflingTheme.collectAsStateWithLifecycle()
     val palette = rememberResolvedKeyboardPalette(settings)
 
     var showSaveDialog by remember { mutableStateOf(false) }
+
+    val previewCustomBitmap = remember(settings.customBackdropUri, settings.backdropStyle) {
+        if (settings.backdropStyle == BackdropStyle.CUSTOM_PHOTO && !settings.customBackdropUri.isNullOrBlank()) {
+            RandomThemeRepository.decodeBackdropBitmap(context, settings.customBackdropUri)?.asImageBitmap()
+        } else null
+    }
+    val previewAlignment = when (settings.backdropFocus) {
+        BackdropFocus.TOP -> Alignment.TopCenter
+        BackdropFocus.CENTER -> Alignment.Center
+        BackdropFocus.BOTTOM -> Alignment.BottomCenter
+    }
+    val previewBlur = if (settings.backdropBlurDp > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(settings.backdropBlurDp.dp)
+    } else Modifier
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -128,12 +154,35 @@ fun ThemesScreen(
                             .matchParentSize()
                             .background(Brush.verticalGradient(listOf(palette.bgStart, palette.bgEnd)))
                     )
-                    if (palette.backdropResId != null) {
+                    if (previewCustomBitmap != null) {
+                        Image(
+                            bitmap = previewCustomBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = previewAlignment,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .then(previewBlur)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    (if (palette.isDark) Color.Black else Color.White)
+                                        .copy(alpha = settings.backdropDimAlpha.coerceIn(0f, 0.85f))
+                                )
+                        )
+                    } else if (palette.backdropResId != null) {
                         Image(
                             painter = painterResource(id = palette.backdropResId),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize()
+                            alignment = previewAlignment,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .then(previewBlur)
                         )
                         Box(
                             modifier = Modifier
@@ -270,6 +319,23 @@ fun ThemesScreen(
             }
         }
 
+        // Random Adaptive Themes (Customizable Multi-Site Shuffler)
+        item {
+            ShufflerSitesCard(
+                settings = settings,
+                isShufflingTheme = isShufflingTheme,
+                onShuffleNow = { viewModel.shuffleRandomTheme() },
+                onSaveOffline = { showSaveDialog = true },
+                onToggleSite = viewModel::toggleShufflerSite,
+                onUpsertSite = viewModel::upsertShufflerSite,
+                onDeleteSite = viewModel::deleteShufflerSite,
+                onRestoreDefaults = viewModel::restoreDefaultShufflerSites,
+                onTogglePreferLandscape = { enabled ->
+                    viewModel.updateSettings { it.copy(preferLandscapeShuffler = enabled) }
+                }
+            )
+        }
+
         // Curated Presets Grid
         item {
             Text(
@@ -304,7 +370,15 @@ fun ThemesScreen(
                                             backdropDimAlpha = preset.dimAlpha,
                                             customAccentArgb = preset.accentArgb,
                                             customBgStartArgb = preset.bgStartArgb,
-                                            customBgEndArgb = preset.bgEndArgb
+                                            customBgEndArgb = preset.bgEndArgb,
+                                            customKeySurfaceArgb = null,
+                                            customSpecialKeyArgb = null,
+                                            customKeyTextArgb = null,
+                                            customKeyHintArgb = null,
+                                            customOnAccentArgb = null,
+                                            customThemeIsDark = null,
+                                            activeRandomTitle = "",
+                                            activeRandomSource = ""
                                         )
                                     }
                                 }
@@ -388,6 +462,35 @@ fun ThemesScreen(
                         range = 0f..0.85f,
                         onValueChange = { v -> viewModel.updateSettings { it.copy(backdropDimAlpha = v) } }
                     )
+
+                    SliderRow(
+                        label = "Backdrop Blur",
+                        valueText = if (settings.backdropBlurDp < 0.5f) "Off" else "${settings.backdropBlurDp.toInt()} dp",
+                        value = settings.backdropBlurDp,
+                        range = 0f..16f,
+                        onValueChange = { v -> viewModel.updateSettings { it.copy(backdropBlurDp = v) } }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Framing",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                        BackdropFocus.entries.forEach { focus ->
+                            FilterChip(
+                                selected = settings.backdropFocus == focus,
+                                onClick = { viewModel.updateSettings { it.copy(backdropFocus = focus) } },
+                                label = { Text(focus.displayName) },
+                                modifier = Modifier.testTag("backdrop_focus_${focus.name.lowercase()}")
+                            )
+                        }
+                    }
 
                     SliderRow(
                         label = "Key Surface Opacity",
@@ -721,6 +824,10 @@ private fun SavedThemeRow(
     onApply: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
+    val thumb = remember(theme.customBackdropUri) {
+        RandomThemeRepository.decodeBackdropBitmap(context, theme.customBackdropUri)?.asImageBitmap()
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -733,16 +840,50 @@ private fun SavedThemeRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(theme.accentArgb))
-            )
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.5.dp, Color(theme.accentArgb), RoundedCornerShape(10.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(theme.accentArgb))
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(theme.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Text("${theme.keyStyleName.lowercase().replaceFirstChar { it.uppercase() }} · ${theme.backdropStyleName.lowercase().replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = theme.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = buildString {
+                    if (theme.sourceLabel.isNotBlank()) {
+                        append(theme.sourceLabel)
+                        append(" · Cached")
+                    } else {
+                        append(theme.keyStyleName.lowercase().replaceFirstChar { it.uppercase() })
+                        append(" · ")
+                        append(theme.backdropStyleName.lowercase().replaceFirstChar { it.uppercase() })
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Rounded.DeleteOutline, "Delete theme", tint = MaterialTheme.colorScheme.onSurfaceVariant)

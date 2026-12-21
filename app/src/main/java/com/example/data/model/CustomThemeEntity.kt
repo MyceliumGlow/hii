@@ -17,5 +17,13 @@ data class CustomThemeEntity(
     val keyBordersEnabled: Boolean,
     val keyOpacity: Float,
     val customBackdropUri: String? = null,
+    val keySurfaceArgb: Long? = null,
+    val specialKeyArgb: Long? = null,
+    val keyTextArgb: Long? = null,
+    val keyHintArgb: Long? = null,
+    val onAccentArgb: Long? = null,
+    val sourceLabel: String = "",
+    val attribution: String = "",
+    val backdropFocus: String = "CENTER",
     val createdAt: Long = System.currentTimeMillis()
 )

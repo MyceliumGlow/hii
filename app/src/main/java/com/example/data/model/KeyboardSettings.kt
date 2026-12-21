@@ -52,11 +52,125 @@ enum class EmojiSizeOption(val displayName: String, val spValue: Float) {
     LARGE("Large", 32f)
 }
 
+enum class BackdropFocus(val displayName: String) {
+    TOP("Top"),
+    CENTER("Center"),
+    BOTTOM("Bottom")
+}
+
+enum class ImageApiSource(
+    val id: String,
+    val displayName: String,
+    val subtitle: String
+) {
+    PICSUM("picsum", "Curated Photos", "Picsum photography"),
+    NASA("nasa", "Space & Nebulae", "NASA Image Library"),
+    ARTIC("artic", "Fine Art", "Art Institute of Chicago"),
+    WIKIMEDIA("wikimedia", "Landscapes", "Wikimedia Commons")
+}
+
+enum class ShufflerSiteKind(
+    val displayName: String,
+    val badge: String,
+    val requiresEndpoint: Boolean = false
+) {
+    WAIFU_PICS("Waifu.pics", "Anime"),
+    NEKOS_BEST("Nekos.best", "Anime"),
+    WAIFU_IM("Waifu.im", "Anime"),
+    SAFEBOORU("Safebooru", "Safe Art"),
+    PICSUM("Picsum", "Photos"),
+    ARTIC("Art Institute", "Fine Art"),
+    NASA("NASA", "Space"),
+    WIKIMEDIA("Wikimedia", "Scenery"),
+    CUSTOM_JSON("Custom JSON API", "Custom", requiresEndpoint = true),
+    CUSTOM_IMAGE("Direct Image URL", "Direct", requiresEndpoint = true)
+}
+
+data class ShufflerSite(
+    val id: String,
+    val name: String,
+    val kind: ShufflerSiteKind,
+    val endpoint: String = "",
+    val tags: String = "",
+    val jsonFieldHint: String = "",
+    val enabled: Boolean = true,
+    val isBuiltIn: Boolean = false
+)
+
+object DefaultShufflerSites {
+    val all: List<ShufflerSite> = listOf(
+        ShufflerSite(
+            id = "waifu_pics_anime",
+            name = "Waifu.pics",
+            kind = ShufflerSiteKind.WAIFU_PICS,
+            tags = "waifu,neko,shinobu,megumin",
+            enabled = true,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "nekos_best_anime",
+            name = "Nekos.best",
+            kind = ShufflerSiteKind.NEKOS_BEST,
+            tags = "neko,waifu,kitsune",
+            enabled = true,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "waifu_im_anime",
+            name = "Waifu.im",
+            kind = ShufflerSiteKind.WAIFU_IM,
+            tags = "waifu,maid,uniform",
+            enabled = true,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "safebooru_anime",
+            name = "Safebooru",
+            kind = ShufflerSiteKind.SAFEBOORU,
+            tags = "scenery,sky",
+            enabled = true,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "picsum_photos",
+            name = "Curated Photos",
+            kind = ShufflerSiteKind.PICSUM,
+            enabled = false,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "artic_fine_art",
+            name = "Fine Art",
+            kind = ShufflerSiteKind.ARTIC,
+            tags = "landscape,ocean,sky",
+            enabled = false,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "nasa_space",
+            name = "Space & Nebulae",
+            kind = ShufflerSiteKind.NASA,
+            tags = "nebula,galaxy,aurora",
+            enabled = false,
+            isBuiltIn = true
+        ),
+        ShufflerSite(
+            id = "wikimedia_scenery",
+            name = "Wikimedia",
+            kind = ShufflerSiteKind.WIKIMEDIA,
+            tags = "landscape,mountain,lake",
+            enabled = false,
+            isBuiltIn = true
+        )
+    )
+}
+
 enum class ToolbarTool(val id: String, val label: String) {
     TRANSLATE("translate", "Translate"),
     PINBOARD("pinboard", "Pinboard"),
     EMOJI("emoji", "Emoji"),
     TEXT_EDIT("text_edit", "Text Edit"),
+    SHUFFLE_THEME("shuffle_theme", "Shuffle"),
     ONE_HANDED("one_handed", "One-Handed"),
     THEME("theme", "Theme"),
     VOICE("voice", "Voice"),
@@ -119,9 +233,9 @@ data class KeyboardSettings(
     val themeId: String = "dynamic_you",
     val useDynamicColor: Boolean = true,
     val brightnessMode: ThemeBrightnessMode = ThemeBrightnessMode.SYSTEM,
-    val customAccentArgb: Long = 0xFF4C5978,
-    val customBgStartArgb: Long = 0xFF18191D,
-    val customBgEndArgb: Long = 0xFF18191D,
+    val customAccentArgb: Long = 0xFF424E66,
+    val customBgStartArgb: Long = 0xFF1B1C20,
+    val customBgEndArgb: Long = 0xFF1B1C20,
     val keyVisualStyle: KeyVisualStyle = KeyVisualStyle.ROUNDED,
     val keyBordersEnabled: Boolean = false,
     val keyShadowEnabled: Boolean = false,
@@ -129,19 +243,32 @@ data class KeyboardSettings(
     val accentSpacebarPill: Boolean = false,
     val pillCornerActionKeys: Boolean = true,
     val backdropStyle: BackdropStyle = BackdropStyle.SOLID,
+    val backdropFocus: BackdropFocus = BackdropFocus.CENTER,
+    val backdropBlurDp: Float = 0f,
     val customBackdropUri: String? = null,
+    val customKeySurfaceArgb: Long? = null,
+    val customSpecialKeyArgb: Long? = null,
+    val customKeyTextArgb: Long? = null,
+    val customKeyHintArgb: Long? = null,
+    val customOnAccentArgb: Long? = null,
+    val customThemeIsDark: Boolean? = null,
+    val activeRandomTitle: String = "",
+    val activeRandomSource: String = "",
+    val imageApiSource: ImageApiSource = ImageApiSource.PICSUM,
+    val shufflerSites: List<ShufflerSite> = DefaultShufflerSites.all,
+    val preferLandscapeShuffler: Boolean = false,
     val backdropDimAlpha: Float = 0.42f,
     val keySurfaceOpacity: Float = 1.0f,
 
     // Layout & Dimensions
     val layoutType: KeyboardLayoutType = KeyboardLayoutType.QWERTY,
-    val keyHeightDp: Float = 47f,
+    val keyHeightDp: Float = 46f,
     val bottomPaddingDp: Float = 8f,
-    val keyCornerRadiusDp: Float = 8f,
-    val keyHorizontalGapDp: Float = 5.5f,
-    val keyVerticalGapDp: Float = 9.5f,
+    val keyCornerRadiusDp: Float = 7.5f,
+    val keyHorizontalGapDp: Float = 5f,
+    val keyVerticalGapDp: Float = 8.5f,
     val keyFontChoice: KeyFontChoice = KeyFontChoice.SYSTEM,
-    val keyFontSizeSp: Float = 23f,
+    val keyFontSizeSp: Float = 22.5f,
     val boldKeyLabels: Boolean = false,
     val showNumberRow: Boolean = false,
     val showHintSymbols: Boolean = true,
@@ -163,7 +290,7 @@ data class KeyboardSettings(
     val showEmojiSuggestions: Boolean = true,
     val showWordSuggestions: Boolean = true,
     val hapticEnabled: Boolean = true,
-    val hapticDurationMs: Float = 12f,
+    val hapticDurationMs: Float = 10f,
     val soundEnabled: Boolean = false,
     val soundVolume: Float = 0.4f,
 
@@ -181,7 +308,6 @@ data class KeyboardSettings(
         ToolbarTool.PINBOARD.id,
         ToolbarTool.EMOJI.id,
         ToolbarTool.TEXT_EDIT.id,
-        ToolbarTool.ONE_HANDED.id,
         ToolbarTool.THEME.id
     )
 )

@@ -30,7 +30,10 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewQuilt
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -39,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +77,7 @@ fun CustomizeScreen(
 
     var showSourceMenu by remember { mutableStateOf(false) }
     var showTargetMenu by remember { mutableStateOf(false) }
+    var showWipeConfirmDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -172,7 +177,10 @@ fun CustomizeScreen(
                     onCheckedChange = { c -> viewModel.updateSettings { it.copy(incognitoMode = c) } }
                 )
                 OutlinedButton(
-                    onClick = viewModel::wipeAllLocalData,
+                    onClick = { showWipeConfirmDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wipe_all_data_button")
@@ -561,6 +569,48 @@ fun CustomizeScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showWipeConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showWipeConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = "Warning",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete all local data?") },
+            text = {
+                Text(
+                    "This will permanently delete all pinned text & image clips, clipboard history, saved custom themes, downloaded backdrop images, and reset all keyboard preferences. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showWipeConfirmDialog = false
+                        viewModel.wipeAllLocalData()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_wipe_all_data_button")
+                ) {
+                    Text("Delete Everything")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showWipeConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_wipe_all_data_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -11,5 +11,10 @@ data class PinboardItem(
     val isSnippet: Boolean = false,
     val shortcut: String = "",
     val label: String = "",
+    val imagePath: String? = null,
+    val mimeType: String? = null,
     val timestamp: Long = System.currentTimeMillis()
-)
+) {
+    val isImage: Boolean
+        get() = !imagePath.isNullOrBlank()
+}

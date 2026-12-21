@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,10 +70,16 @@ fun EmojiPanel(
     onBackToKeys: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     var activeSubTab by remember { mutableStateOf(EmojiSubTab.EMOJI) }
     var selectedCategoryId by remember { mutableStateOf("recents") }
     var searchQuery by remember { mutableStateOf("") }
     var skinToneTarget by remember { mutableStateOf<String?>(null) }
+
+    val triggerTap: (String) -> Unit = { glyph ->
+        if (settings.hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        onEmojiTap(glyph)
+    }
 
     val displayedEmojis = remember(searchQuery, selectedCategoryId, settings.recentEmojis) {
         when {
@@ -214,9 +222,12 @@ fun EmojiPanel(
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .combinedClickable(
-                                        onClick = { onEmojiTap(emoji) },
+                                        onClick = { triggerTap(emoji) },
                                         onLongClick = {
-                                            if (hasSkinTones) skinToneTarget = emoji
+                                            if (hasSkinTones) {
+                                                if (settings.hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                skinToneTarget = emoji
+                                            }
                                         }
                                     ),
                                 contentAlignment = Alignment.Center
@@ -253,7 +264,7 @@ fun EmojiPanel(
                                                 .size(44.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
-                                                    onEmojiTap(variant)
+                                                    triggerTap(variant)
                                                     skinToneTarget = null
                                                 },
                                             contentAlignment = Alignment.Center
@@ -282,7 +293,7 @@ fun EmojiPanel(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(palette.keySurface)
                                     .border(1.dp, palette.keyBorder, RoundedCornerShape(12.dp))
-                                    .clickable { onEmojiTap(kao) }
+                                    .clickable { triggerTap(kao) }
                                     .padding(horizontal = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -311,7 +322,7 @@ fun EmojiPanel(
                                     .height(42.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(palette.keySurface.copy(alpha = 0.7f))
-                                    .clickable { onEmojiTap(sym) },
+                                    .clickable { triggerTap(sym) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(

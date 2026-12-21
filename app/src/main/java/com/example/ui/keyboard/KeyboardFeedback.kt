@@ -18,15 +18,17 @@ class KeyboardFeedback(context: Context) {
         appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    fun performKeyFeedback(settings: KeyboardSettings, isSpecial: Boolean = false) {
-        if (settings.hapticEnabled) {
-            val ms = (settings.hapticDurationMs.toLong() + if (isSpecial) 4L else 0L).coerceIn(5L, 60L)
+    fun performKeyFeedback(settings: KeyboardSettings, isSpecial: Boolean = false, includeHaptic: Boolean = true) {
+        if (includeHaptic && settings.hapticEnabled) {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator?.vibrate(
-                        VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
-                    )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val effectId = if (isSpecial) VibrationEffect.EFFECT_CLICK else VibrationEffect.EFFECT_TICK
+                    vibrator?.vibrate(VibrationEffect.createPredefined(effectId))
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ms = (settings.hapticDurationMs.toLong() + if (isSpecial) 3L else 0L).coerceIn(4L, 40L)
+                    vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
                 } else {
+                    val ms = (settings.hapticDurationMs.toLong() + if (isSpecial) 3L else 0L).coerceIn(4L, 40L)
                     @Suppress("DEPRECATION")
                     vibrator?.vibrate(ms)
                 }
