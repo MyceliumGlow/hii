@@ -65,6 +65,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
+          gradle-version: "9.3.1"
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Prepare debug keystore
@@ -110,12 +111,22 @@ jobs:
           fi
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${GITHUB_WORKSPACE}/my-upload-key.jks"
 
-      - name: Ensure gradlew is executable
-        run: chmod +x gradlew
+      - name: Select Gradle command
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Using repository Gradle wrapper."
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "Gradle wrapper not found in repository; using Gradle 9.3.1 from setup-gradle."
+          fi
 
       - name: Build Debug APK
         if: ${{ (inputs.build_type || 'debug') == 'debug' }}
-        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+        run: $GRADLE_CMD :app:assembleDebug --stacktrace --no-daemon
 
       - name: Build Release APK
         if: ${{ inputs.build_type == 'release' }}
@@ -123,7 +134,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace --no-daemon
+        run: $GRADLE_CMD :app:assembleRelease --stacktrace --no-daemon
 
       - name: Clean up temporary release keystore
         if: ${{ always() && inputs.build_type == 'release' }}
