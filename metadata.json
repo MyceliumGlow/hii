@@ -1,0 +1,6 @@
+{
+  "name": "KeyCraft",
+  "description": "A deeply customizable Material You keyboard featuring a real-time built-in translator, smart pinboard clipboard, full emoji section, and live theme studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

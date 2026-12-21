@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">KeyCraft</string>
+    <string name="ime_service_name">KeyCraft Keyboard</string>
+    <string name="ime_subtype_en_us">English (US)</string>
+</resources>
