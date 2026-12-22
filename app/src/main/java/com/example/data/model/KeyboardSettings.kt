@@ -93,6 +93,8 @@ data class ShufflerSite(
     val endpoint: String = "",
     val tags: String = "",
     val jsonFieldHint: String = "",
+    val apiKey: String = "",
+    val userId: String = "",
     val enabled: Boolean = true,
     val isBuiltIn: Boolean = false
 )

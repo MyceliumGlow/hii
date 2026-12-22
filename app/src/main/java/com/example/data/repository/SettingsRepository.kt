@@ -316,6 +316,8 @@ class SettingsRepository(private val context: Context) {
                     put("endpoint", site.endpoint)
                     put("tags", site.tags)
                     put("jsonFieldHint", site.jsonFieldHint)
+                    put("apiKey", site.apiKey)
+                    put("userId", site.userId)
                     put("enabled", site.enabled)
                     put("isBuiltIn", site.isBuiltIn)
                 }
@@ -342,6 +344,8 @@ class SettingsRepository(private val context: Context) {
                         endpoint = obj.optString("endpoint"),
                         tags = obj.optString("tags"),
                         jsonFieldHint = obj.optString("jsonFieldHint"),
+                        apiKey = obj.optString("apiKey"),
+                        userId = obj.optString("userId"),
                         enabled = obj.optBoolean("enabled", true),
                         isBuiltIn = obj.optBoolean("isBuiltIn", false)
                     )

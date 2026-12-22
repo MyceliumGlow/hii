@@ -177,9 +177,10 @@ class RandomThemeRepository(private val context: Context) {
             ShufflerSiteKind.WIKIMEDIA -> fetchWikimediaCandidates(site, preferLandscape)
             ShufflerSiteKind.CUSTOM_JSON -> fetchCustomJsonCandidates(site)
             ShufflerSiteKind.CUSTOM_IMAGE -> {
-                val err = validateSiteUrl(site.endpoint)
+                val authed = applyAuthParams(site.endpoint.trim(), site.apiKey, site.userId)
+                val err = validateSiteUrl(authed)
                 require(err == null) { err ?: "Invalid URL" }
-                listOf(RemoteCandidate(url = site.endpoint.trim(), title = site.name, sourceLabel = site.name))
+                listOf(RemoteCandidate(url = authed, title = site.name, sourceLabel = site.name))
             }
         }
     }
@@ -294,7 +295,7 @@ class RandomThemeRepository(private val context: Context) {
 
     private fun fetchCustomJsonCandidates(site: ShufflerSite): List<RemoteCandidate> {
         val rawEndpoint = site.endpoint.trim()
-        val err = validateSiteUrl(rawEndpoint.replace("{tag}", "test").replace("{page}", "1"))
+        val err = validateSiteUrl(sanitizePlaceholders(rawEndpoint))
         require(err == null) { err ?: "Invalid custom URL" }
 
         val tags = parseTags(site.tags)
@@ -307,6 +308,7 @@ class RandomThemeRepository(private val context: Context) {
         if (resolvedUrl.contains("{page}")) {
             resolvedUrl = resolvedUrl.replace("{page}", pickedPage)
         }
+        resolvedUrl = applyAuthParams(resolvedUrl, site.apiKey, site.userId)
         val errAfter = validateSiteUrl(resolvedUrl)
         require(errAfter == null) { errAfter ?: "Invalid resolved URL" }
 
@@ -703,11 +705,40 @@ class RandomThemeRepository(private val context: Context) {
     }
 
     companion object {
+        fun sanitizePlaceholders(rawUrl: String): String =
+            rawUrl.replace("{tag}", "test")
+                .replace("{page}", "1")
+                .replace("{api_key}", "key")
+                .replace("{user_id}", "uid")
+
+        fun applyAuthParams(rawUrl: String, apiKey: String, userId: String): String {
+            var url = rawUrl.trim()
+            val cleanKey = apiKey.trim()
+            val cleanUid = userId.trim()
+            if (cleanKey.isNotEmpty()) {
+                val encKey = URLEncoder.encode(cleanKey, "UTF-8")
+                if (url.contains("{api_key}")) {
+                    url = url.replace("{api_key}", encKey)
+                } else if (!url.lowercase().contains("api_key=")) {
+                    url += if (url.contains("?")) "&api_key=$encKey" else "?api_key=$encKey"
+                }
+            }
+            if (cleanUid.isNotEmpty()) {
+                val encUid = URLEncoder.encode(cleanUid, "UTF-8")
+                if (url.contains("{user_id}")) {
+                    url = url.replace("{user_id}", encUid)
+                } else if (!url.lowercase().contains("user_id=")) {
+                    url += if (url.contains("?")) "&user_id=$encUid" else "?user_id=$encUid"
+                }
+            }
+            return url
+        }
+
         fun validateSiteUrl(rawUrl: String): String? {
             val trimmed = rawUrl.trim()
             if (trimmed.isEmpty()) return "Enter an HTTPS URL"
             if (!trimmed.startsWith("https://")) return "URL must start with https://"
-            val host = runCatching { URI(trimmed.replace("{tag}", "test")).host.orEmpty().lowercase() }.getOrDefault("")
+            val host = runCatching { URI(sanitizePlaceholders(trimmed)).host.orEmpty().lowercase() }.getOrDefault("")
             if (host.isBlank()) return "Enter a valid HTTPS URL"
             return null
         }

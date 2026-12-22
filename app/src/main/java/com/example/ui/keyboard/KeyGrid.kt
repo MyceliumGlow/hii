@@ -120,6 +120,7 @@ private data class ActivePointerState(
     var swipeDeleteWord: Boolean = false,
     var backspaceRepeated: Boolean = false,
     var longPressTriggered: Boolean = false,
+    var committedOnRollover: Boolean = false,
     var selectedAltIndex: Int = -1
 )
 
@@ -207,9 +208,10 @@ fun KeyGrid(
     var lastShiftTapMs by remember { mutableStateOf(0L) }
     var spaceScrubbingActive by remember { mutableStateOf(false) }
 
-    // Single lightweight overlay preview state (zero WindowManager Popup spawns!)
-    var previewKey by remember { mutableStateOf<HitKeySpec?>(null) }
-    var previewAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    // Isolated preview state (read ONLY inside KeyPreviewBubble — zero KeyGrid recomposition!)
+    val previewVisibleState = remember { mutableStateOf(false) }
+    val previewLabelState = remember { mutableStateOf("") }
+    val previewAnchorState = remember { mutableStateOf(Rect.Zero) }
     var activeAltPopupKey by remember { mutableStateOf<HitKeySpec?>(null) }
     var activeAltAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var activeAltSelectedIdx by remember { mutableIntStateOf(0) }
@@ -290,248 +292,287 @@ fun KeyGrid(
             .fillMaxWidth()
             .onGloballyPositioned { rootCoords = it }
             .pointerInput(Unit) {
+                var pendingUpper = false
+                fun resolveCommitText(spec: HitKeySpec): String {
+                    return if (pendingUpper && spec.kind == HitKeyKind.TEXT &&
+                        currentKeyPage == KeyPage.LETTERS && spec.commitText.length == 1
+                    ) {
+                        spec.commitText.uppercase()
+                    } else spec.commitText
+                }
+                fun commitAndClearPending(text: String) {
+                    cbCommit(text)
+                    if (pendingUpper && currentShift != ShiftState.CAPS_LOCK) pendingUpper = false
+                }
+                fun handlePointerUp(changeId: PointerId, cancelled: Boolean) {
+                    longPressJobs.remove(changeId)?.cancel()
+                    val state = activePointers.remove(changeId) ?: return
+                    decrementPressed(state.key.id)
+
+                    if (!cancelled) {
+                        when (state.key.kind) {
+                            HitKeyKind.TEXT -> {
+                                if (state.longPressTriggered && state.selectedAltIndex >= 0) {
+                                    val alt = state.key.alternates.getOrNull(state.selectedAltIndex)
+                                    if (alt != null) commitAndClearPending(alt)
+                                    activeAltPopupKey = null
+                                    activeAltAnchorRect = null
+                                } else if (!state.committedOnRollover) {
+                                    commitAndClearPending(resolveCommitText(state.key))
+                                }
+                            }
+                            HitKeyKind.SPACE -> {
+                                if (state.spaceScrubbing) {
+                                    spaceScrubbingActive = false
+                                } else if (!state.committedOnRollover) {
+                                    cbSpace()
+                                }
+                            }
+                            HitKeyKind.BACKSPACE -> {
+                                backspaceRepeatJob?.cancel()
+                                backspaceRepeatJob = null
+                                if (state.swipeDeleteWord) {
+                                    cbDeleteWord()
+                                } else if (!state.backspaceRepeated) {
+                                    cbBackspace()
+                                }
+                            }
+                            HitKeyKind.EMOJI_COMMA -> {
+                                if (!state.longPressTriggered) {
+                                    cbCommit(",")
+                                }
+                            }
+                            HitKeyKind.ENTER -> cbEnter()
+                            else -> Unit
+                        }
+                    } else {
+                        if (state.key.kind == HitKeyKind.BACKSPACE) {
+                            backspaceRepeatJob?.cancel()
+                            backspaceRepeatJob = null
+                        }
+                        if (state.spaceScrubbing) spaceScrubbingActive = false
+                        if (state.longPressTriggered) {
+                            activeAltPopupKey = null
+                            activeAltAnchorRect = null
+                        }
+                    }
+
+                    if (activePointers.values.none { it.key.kind == HitKeyKind.TEXT && !it.committedOnRollover && !it.longPressTriggered }) {
+                        previewVisibleState.value = false
+                    }
+                }
+
                 awaitEachGesture {
                     while (true) {
                         val event = awaitPointerEvent()
-                        when (event.type) {
-                            PointerEventType.Press -> {
-                                event.changes.forEach { change ->
-                                    if (!activePointers.containsKey(change.id) && change.pressed) {
-                                        val hit = findKeyAt(change.position) ?: return@forEach
-                                        val rect = currentKeyRects[hit.id]
-                                        val state = ActivePointerState(
-                                            pointerId = change.id,
-                                            key = hit,
-                                            downPos = change.position,
-                                            currentPos = change.position,
-                                            lastSpaceStepX = change.position.x
-                                        )
-                                        activePointers[change.id] = state
-                                        incrementPressed(hit.id)
-                                        change.consume()
+                        // Process transitions per pointer so simultaneous DOWN + UP in the same frame never drops a tap!
+                        val upChanges = event.changes.filter { !it.pressed && activePointers.containsKey(it.id) }
+                        val downChanges = event.changes.filter { it.pressed && !activePointers.containsKey(it.id) }
+                        val moveChanges = event.changes.filter { it.pressed && activePointers.containsKey(it.id) }
 
-                                        when (hit.kind) {
-                                            HitKeyKind.SHIFT -> {
-                                                fireHaptic(isSpecial = true)
-                                                when (currentKeyPage) {
-                                                    KeyPage.LETTERS -> {
-                                                        val now = System.currentTimeMillis()
-                                                        if (now - lastShiftTapMs < 330L) cbToggleCapsLock() else cbToggleShift()
-                                                        lastShiftTapMs = now
-                                                    }
-                                                    KeyPage.SYMBOLS_1 -> cbSetKeyPage(KeyPage.SYMBOLS_2)
-                                                    KeyPage.SYMBOLS_2 -> cbSetKeyPage(KeyPage.SYMBOLS_1)
-                                                }
-                                            }
-                                            HitKeyKind.SYMBOLS -> {
-                                                fireHaptic(isSpecial = true)
-                                                cbSetKeyPage(if (currentKeyPage == KeyPage.LETTERS) KeyPage.SYMBOLS_1 else KeyPage.LETTERS)
-                                            }
-                                            HitKeyKind.EMOJI -> {
-                                                fireHaptic(isSpecial = true)
-                                                cbOpenEmoji()
-                                            }
-                                            HitKeyKind.GLOBE -> {
-                                                fireHaptic(isSpecial = true)
-                                                cbSwitchLanguage()
-                                            }
-                                            HitKeyKind.BACKSPACE -> {
-                                                fireHaptic(isSpecial = true)
-                                                backspaceRepeatJob?.cancel()
-                                                backspaceRepeatJob = scope.launch {
-                                                    delay(340L)
-                                                    var repeatDelay = 68L
-                                                    while (activePointers[change.id]?.swipeDeleteWord == false) {
-                                                        activePointers[change.id]?.backspaceRepeated = true
-                                                        cbBackspace()
-                                                        fireHaptic(isSpecial = false)
-                                                        delay(repeatDelay)
-                                                        if (repeatDelay > 34L) repeatDelay -= 6L
-                                                    }
-                                                }
-                                            }
-                                            HitKeyKind.EMOJI_COMMA -> {
-                                                fireHaptic(isSpecial = true)
-                                                longPressJobs[change.id]?.cancel()
-                                                longPressJobs[change.id] = scope.launch {
-                                                    delay(260L)
-                                                    val p = activePointers[change.id] ?: return@launch
-                                                    p.longPressTriggered = true
-                                                    fireHaptic(isSpecial = true)
-                                                    cbOpenEmoji()
-                                                }
-                                            }
+                        // 1. Handle releases first (keeps ordering crisp when lifting & tapping in one frame)
+                        upChanges.forEach { change ->
+                            change.consume()
+                            handlePointerUp(change.id, cancelled = false)
+                        }
+
+                        // 2. Handle new presses with Gboard-style press-order rollover
+                        downChanges.forEach { change ->
+                            val hit = findKeyAt(change.position) ?: return@forEach
+                            val rect = currentKeyRects[hit.id]
+
+                            // Commit any earlier held letter/space key in exact press order before starting the new key!
+                            if (activePointers.isNotEmpty() && (hit.kind == HitKeyKind.TEXT || hit.kind == HitKeyKind.SPACE || hit.kind == HitKeyKind.ENTER || hit.kind == HitKeyKind.BACKSPACE)) {
+                                activePointers.values.toList().forEach { prev ->
+                                    if (!prev.committedOnRollover && !prev.longPressTriggered && !prev.spaceScrubbing) {
+                                        when (prev.key.kind) {
                                             HitKeyKind.TEXT -> {
-                                                fireHaptic(isSpecial = false)
-                                                if (currentSettings.keyPopupPreview && hit.label.length == 1 && rect != null) {
-                                                    previewKey = hit
-                                                    previewAnchorRect = rect
-                                                }
-                                                if (hit.alternates.isNotEmpty() && rect != null) {
-                                                    longPressJobs[change.id]?.cancel()
-                                                    longPressJobs[change.id] = scope.launch {
-                                                        delay(310L)
-                                                        val p = activePointers[change.id] ?: return@launch
-                                                        p.longPressTriggered = true
-                                                        p.selectedAltIndex = 0
-                                                        previewKey = null
-                                                        activeAltPopupKey = p.key
-                                                        activeAltAnchorRect = currentKeyRects[p.key.id]
-                                                        activeAltSelectedIdx = 0
-                                                        fireHaptic(isSpecial = true)
-                                                    }
-                                                }
+                                                longPressJobs.remove(prev.pointerId)?.cancel()
+                                                prev.committedOnRollover = true
+                                                commitAndClearPending(resolveCommitText(prev.key))
                                             }
                                             HitKeyKind.SPACE -> {
-                                                fireHaptic(isSpecial = true)
+                                                prev.committedOnRollover = true
+                                                cbSpace()
                                             }
-                                            HitKeyKind.ENTER -> {
-                                                fireHaptic(isSpecial = true)
-                                            }
+                                            else -> Unit
                                         }
                                     }
                                 }
                             }
 
-                            PointerEventType.Move -> {
-                                event.changes.forEach { change ->
-                                    val state = activePointers[change.id] ?: return@forEach
-                                    state.currentPos = change.position
-                                    change.consume()
+                            val state = ActivePointerState(
+                                pointerId = change.id,
+                                key = hit,
+                                downPos = change.position,
+                                currentPos = change.position,
+                                lastSpaceStepX = change.position.x
+                            )
+                            activePointers[change.id] = state
+                            incrementPressed(hit.id)
+                            change.consume()
 
-                                    when (state.key.kind) {
-                                        HitKeyKind.SPACE -> {
-                                            if (currentSettings.spacebarCursorControl) {
-                                                val deltaTotal = change.position.x - state.downPos.x
-                                                if (!state.spaceScrubbing && kotlin.math.abs(deltaTotal) > spaceCursorStepPx) {
-                                                    state.spaceScrubbing = true
-                                                    spaceScrubbingActive = true
-                                                    state.lastSpaceStepX = change.position.x
-                                                }
-                                                if (state.spaceScrubbing) {
-                                                    val stepDelta = change.position.x - state.lastSpaceStepX
-                                                    if (stepDelta >= spaceCursorStepPx) {
-                                                        val steps = (stepDelta / spaceCursorStepPx).toInt()
-                                                        cbMoveCursor(steps)
-                                                        state.lastSpaceStepX += steps * spaceCursorStepPx
-                                                        fireHaptic(isSpecial = false)
-                                                    } else if (stepDelta <= -spaceCursorStepPx) {
-                                                        val steps = (-stepDelta / spaceCursorStepPx).toInt()
-                                                        cbMoveCursor(-steps)
-                                                        state.lastSpaceStepX -= steps * spaceCursorStepPx
-                                                        fireHaptic(isSpecial = false)
-                                                    }
-                                                }
+                            when (hit.kind) {
+                                HitKeyKind.SHIFT -> {
+                                    fireHaptic(isSpecial = true)
+                                    when (currentKeyPage) {
+                                        KeyPage.LETTERS -> {
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastShiftTapMs < 330L) {
+                                                pendingUpper = currentShift != ShiftState.CAPS_LOCK
+                                                cbToggleCapsLock()
+                                            } else {
+                                                pendingUpper = currentShift == ShiftState.OFF
+                                                cbToggleShift()
                                             }
+                                            lastShiftTapMs = now
                                         }
-                                        HitKeyKind.BACKSPACE -> {
-                                            if (currentSettings.backspaceSwipeDelete) {
-                                                val dx = change.position.x - state.downPos.x
-                                                if (dx < -swipeWordThresholdPx && !state.swipeDeleteWord) {
-                                                    state.swipeDeleteWord = true
-                                                    backspaceRepeatJob?.cancel()
-                                                    fireHaptic(isSpecial = true)
-                                                }
-                                            }
-                                        }
-                                        HitKeyKind.TEXT -> {
-                                            if (state.longPressTriggered && state.key.alternates.isNotEmpty()) {
-                                                val altCount = state.key.alternates.size.coerceAtMost(8)
-                                                val dx = change.position.x - state.downPos.x
-                                                val idx = ((dx / altCellWidthPx).roundToInt() + altCount / 2)
-                                                    .coerceIn(0, altCount - 1)
-                                                state.selectedAltIndex = idx
-                                                activeAltSelectedIdx = idx
-                                            } else if (currentSettings.glideTypingTrail && currentKeyPage == KeyPage.LETTERS &&
-                                                (change.position - state.downPos).getDistance() > glideActivatePx
-                                            ) {
-                                                // Intentional glide drag (past 48dp) — never fires on fast thumb taps!
-                                                val lastPt = glidePoints.lastOrNull()
-                                                if (lastPt == null || (change.position - lastPt).getDistance() > 14f) {
-                                                    glidePoints.add(change.position)
-                                                    if (glidePoints.size > 28) glidePoints.removeAt(0)
-                                                }
-                                            }
-                                        }
-                                        else -> Unit
+                                        KeyPage.SYMBOLS_1 -> cbSetKeyPage(KeyPage.SYMBOLS_2)
+                                        KeyPage.SYMBOLS_2 -> cbSetKeyPage(KeyPage.SYMBOLS_1)
                                     }
                                 }
-                            }
-
-                            PointerEventType.Release -> {
-                                event.changes.forEach { change ->
-                                    if (!change.pressed) {
-                                        longPressJobs.remove(change.id)?.cancel()
-                                        val state = activePointers.remove(change.id) ?: return@forEach
-                                        decrementPressed(state.key.id)
-                                        change.consume()
-
-                                        when (state.key.kind) {
-                                            HitKeyKind.TEXT -> {
-                                                if (state.longPressTriggered && state.selectedAltIndex >= 0) {
-                                                    val alt = state.key.alternates.getOrNull(state.selectedAltIndex)
-                                                    if (alt != null) cbCommit(alt)
-                                                    activeAltPopupKey = null
-                                                    activeAltAnchorRect = null
-                                                } else {
-                                                    cbCommit(state.key.commitText)
-                                                }
-                                                if (activePointers.values.none { it.key.kind == HitKeyKind.TEXT }) {
-                                                    previewKey = null
-                                                    previewAnchorRect = null
-                                                }
-                                            }
-                                            HitKeyKind.SPACE -> {
-                                                if (state.spaceScrubbing) {
-                                                    spaceScrubbingActive = false
-                                                } else {
-                                                    cbSpace()
-                                                }
-                                            }
-                                            HitKeyKind.BACKSPACE -> {
-                                                backspaceRepeatJob?.cancel()
-                                                backspaceRepeatJob = null
-                                                if (state.swipeDeleteWord) {
-                                                    cbDeleteWord()
-                                                } else if (!state.backspaceRepeated) {
-                                                    cbBackspace()
-                                                }
-                                            }
-                                            HitKeyKind.EMOJI_COMMA -> {
-                                                if (!state.longPressTriggered) {
-                                                    cbCommit(",")
-                                                }
-                                            }
-                                            HitKeyKind.ENTER -> cbEnter()
-                                            else -> Unit // Shift, Symbols, Emoji, Globe already fired instantaneously on Press
-                                        }
-                                    }
+                                HitKeyKind.SYMBOLS -> {
+                                    fireHaptic(isSpecial = true)
+                                    pendingUpper = false
+                                    cbSetKeyPage(if (currentKeyPage == KeyPage.LETTERS) KeyPage.SYMBOLS_1 else KeyPage.LETTERS)
                                 }
-                                if (activePointers.isEmpty()) {
-                                    glidePoints.clear()
-                                    previewKey = null
-                                    activeAltPopupKey = null
-                                    spaceScrubbingActive = false
-                                    break
+                                HitKeyKind.EMOJI -> {
+                                    fireHaptic(isSpecial = true)
+                                    cbOpenEmoji()
                                 }
-                            }
-
-                            PointerEventType.Exit -> Unit
-                            else -> {
-                                if (event.changes.none { it.pressed }) {
-                                    activePointers.keys.toList().forEach { id ->
-                                        longPressJobs.remove(id)?.cancel()
-                                        activePointers.remove(id)?.let { decrementPressed(it.key.id) }
-                                    }
+                                HitKeyKind.GLOBE -> {
+                                    fireHaptic(isSpecial = true)
+                                    cbSwitchLanguage()
+                                }
+                                HitKeyKind.BACKSPACE -> {
+                                    fireHaptic(isSpecial = true)
                                     backspaceRepeatJob?.cancel()
-                                    backspaceRepeatJob = null
-                                    previewKey = null
-                                    activeAltPopupKey = null
-                                    spaceScrubbingActive = false
-                                    glidePoints.clear()
-                                    break
+                                    backspaceRepeatJob = scope.launch {
+                                        delay(320L)
+                                        var repeatDelay = 62L
+                                        while (activePointers[change.id]?.swipeDeleteWord == false) {
+                                            activePointers[change.id]?.backspaceRepeated = true
+                                            cbBackspace()
+                                            fireHaptic(isSpecial = false)
+                                            delay(repeatDelay)
+                                            if (repeatDelay > 32L) repeatDelay -= 6L
+                                        }
+                                    }
+                                }
+                                HitKeyKind.EMOJI_COMMA -> {
+                                    fireHaptic(isSpecial = true)
+                                    longPressJobs[change.id]?.cancel()
+                                    longPressJobs[change.id] = scope.launch {
+                                        delay(260L)
+                                        val p = activePointers[change.id] ?: return@launch
+                                        p.longPressTriggered = true
+                                        fireHaptic(isSpecial = true)
+                                        cbOpenEmoji()
+                                    }
+                                }
+                                HitKeyKind.TEXT -> {
+                                    fireHaptic(isSpecial = false)
+                                    val displayLabel = resolveCommitText(hit)
+                                    if (currentSettings.keyPopupPreview && displayLabel.length == 1 && rect != null) {
+                                        previewLabelState.value = displayLabel
+                                        previewAnchorState.value = rect
+                                        previewVisibleState.value = true
+                                    }
+                                    if (hit.alternates.isNotEmpty() && rect != null) {
+                                        longPressJobs[change.id]?.cancel()
+                                        longPressJobs[change.id] = scope.launch {
+                                            delay(310L)
+                                            val p = activePointers[change.id] ?: return@launch
+                                            if (p.committedOnRollover) return@launch
+                                            p.longPressTriggered = true
+                                            p.selectedAltIndex = 0
+                                            previewVisibleState.value = false
+                                            activeAltPopupKey = p.key
+                                            activeAltAnchorRect = currentKeyRects[p.key.id]
+                                            activeAltSelectedIdx = 0
+                                            fireHaptic(isSpecial = true)
+                                        }
+                                    }
+                                }
+                                HitKeyKind.SPACE, HitKeyKind.ENTER -> {
+                                    fireHaptic(isSpecial = true)
                                 }
                             }
+                        }
+
+                        // 3. Handle moves
+                        moveChanges.forEach { change ->
+                            val state = activePointers[change.id] ?: return@forEach
+                            state.currentPos = change.position
+                            change.consume()
+
+                            when (state.key.kind) {
+                                HitKeyKind.SPACE -> {
+                                    if (currentSettings.spacebarCursorControl && !state.committedOnRollover) {
+                                        val deltaTotal = change.position.x - state.downPos.x
+                                        if (!state.spaceScrubbing && kotlin.math.abs(deltaTotal) > spaceCursorStepPx) {
+                                            state.spaceScrubbing = true
+                                            spaceScrubbingActive = true
+                                            state.lastSpaceStepX = change.position.x
+                                        }
+                                        if (state.spaceScrubbing) {
+                                            val stepDelta = change.position.x - state.lastSpaceStepX
+                                            if (stepDelta >= spaceCursorStepPx) {
+                                                val steps = (stepDelta / spaceCursorStepPx).toInt()
+                                                cbMoveCursor(steps)
+                                                state.lastSpaceStepX += steps * spaceCursorStepPx
+                                                fireHaptic(isSpecial = false)
+                                            } else if (stepDelta <= -spaceCursorStepPx) {
+                                                val steps = (-stepDelta / spaceCursorStepPx).toInt()
+                                                cbMoveCursor(-steps)
+                                                state.lastSpaceStepX -= steps * spaceCursorStepPx
+                                                fireHaptic(isSpecial = false)
+                                            }
+                                        }
+                                    }
+                                }
+                                HitKeyKind.BACKSPACE -> {
+                                    if (currentSettings.backspaceSwipeDelete) {
+                                        val dx = change.position.x - state.downPos.x
+                                        if (dx < -swipeWordThresholdPx && !state.swipeDeleteWord) {
+                                            state.swipeDeleteWord = true
+                                            backspaceRepeatJob?.cancel()
+                                            fireHaptic(isSpecial = true)
+                                        }
+                                    }
+                                }
+                                HitKeyKind.TEXT -> {
+                                    if (state.longPressTriggered && state.key.alternates.isNotEmpty()) {
+                                        val altCount = state.key.alternates.size.coerceAtMost(8)
+                                        val dx = change.position.x - state.downPos.x
+                                        val idx = ((dx / altCellWidthPx).roundToInt() + altCount / 2)
+                                            .coerceIn(0, altCount - 1)
+                                        state.selectedAltIndex = idx
+                                        activeAltSelectedIdx = idx
+                                    } else if (!state.committedOnRollover &&
+                                        currentSettings.glideTypingTrail &&
+                                        currentKeyPage == KeyPage.LETTERS &&
+                                        (change.position - state.downPos).getDistance() > glideActivatePx
+                                    ) {
+                                        val lastPt = glidePoints.lastOrNull()
+                                        if (lastPt == null || (change.position - lastPt).getDistance() > 14f) {
+                                            glidePoints.add(change.position)
+                                            if (glidePoints.size > 28) glidePoints.removeAt(0)
+                                        }
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+
+                        // Sync active pointer map if system cancelled any pointer silently
+                        if (event.changes.none { it.pressed }) {
+                            activePointers.keys.toList().forEach { id -> handlePointerUp(id, cancelled = true) }
+                            glidePoints.clear()
+                            previewVisibleState.value = false
+                            activeAltPopupKey = null
+                            spaceScrubbingActive = false
+                            break
                         }
                     }
                 }
@@ -967,35 +1008,14 @@ fun KeyGrid(
             }
         }
 
-        // Single zero-shadow-reallocation GPU floating key preview bubble (120fps!)
-        val pKey = previewKey
-        val pRect = previewAnchorRect
-        if (pKey != null && pRect != null && activeAltPopupKey == null) {
-            val bubbleW = with(density) { 52.dp.toPx() }
-            val bubbleH = with(density) { 58.dp.toPx() }
-            val liftPx = with(density) { 6.dp.toPx() }
-            Box(
-                modifier = Modifier
-                    .zIndex(10f)
-                    .size(width = 52.dp, height = 58.dp)
-                    .graphicsLayer {
-                        translationX = pRect.center.x - bubbleW / 2f
-                        translationY = pRect.top - bubbleH - liftPx
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.specialKey)
-                    .border(1.dp, palette.keyBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = pKey.label,
-                    color = palette.keyText,
-                    fontSize = (settings.keyFontSizeSp + 8f).sp,
-                    fontFamily = palette.fontFamily,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-        }
+        // Always-mounted GPU floating key preview bubble (zero layout/slot-table churn per tap!)
+        KeyPreviewBubble(
+            visibleState = previewVisibleState,
+            labelState = previewLabelState,
+            anchorState = previewAnchorState,
+            settings = settings,
+            palette = palette
+        )
 
         // Single lightweight long-press alternates strip (zero shadow reallocation)
         val aKey = activeAltPopupKey
@@ -1042,6 +1062,44 @@ fun KeyGrid(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KeyPreviewBubble(
+    visibleState: androidx.compose.runtime.State<Boolean>,
+    labelState: androidx.compose.runtime.State<String>,
+    anchorState: androidx.compose.runtime.State<Rect>,
+    settings: KeyboardSettings,
+    palette: ResolvedKeyboardPalette
+) {
+    val density = LocalDensity.current
+    val bubbleW = with(density) { 52.dp.toPx() }
+    val bubbleH = with(density) { 58.dp.toPx() }
+    val liftPx = with(density) { 6.dp.toPx() }
+    Box(
+        modifier = Modifier
+            .zIndex(10f)
+            .size(width = 52.dp, height = 58.dp)
+            .graphicsLayer {
+                val visible = visibleState.value
+                val rect = anchorState.value
+                alpha = if (visible) 1f else 0f
+                translationX = rect.center.x - bubbleW / 2f
+                translationY = rect.top - bubbleH - liftPx
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.specialKey)
+            .border(1.dp, palette.keyBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = labelState.value,
+            color = palette.keyText,
+            fontSize = (settings.keyFontSizeSp + 8f).sp,
+            fontFamily = palette.fontFamily,
+            fontWeight = FontWeight.Normal
+        )
     }
 }
 

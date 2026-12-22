@@ -237,9 +237,10 @@ fun KeyboardView(
                 )
             }
 
+            val panelGroup = if (activePanel == KeyboardPanel.TRANSLATOR) KeyboardPanel.KEYS else activePanel
             val mainBody: @Composable (Modifier) -> Unit = { bodyMod ->
                 AnimatedContent(
-                    targetState = activePanel,
+                    targetState = panelGroup,
                     transitionSpec = {
                         (fadeIn(tween(85, easing = FastOutSlowInEasing)) togetherWith
                             fadeOut(tween(55, easing = LinearEasing))).using(null)

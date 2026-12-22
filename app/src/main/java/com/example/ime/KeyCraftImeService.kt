@@ -112,6 +112,7 @@ class KeyCraftImeService : InputMethodService(),
     private var translationJob: Job? = null
     private var shuffleJob: Job? = null
     private var lastSpaceTapTime = 0L
+    private var hasSelection = false
 
     override fun onCreate() {
         super.onCreate()
@@ -370,6 +371,18 @@ class KeyCraftImeService : InputMethodService(),
         super.onFinishInputView(finishingInput)
     }
 
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        hasSelection = newSelStart != newSelEnd
+    }
+
     override fun onDestroy() {
         translationJob?.cancel()
         shuffleJob?.cancel()
@@ -446,13 +459,17 @@ class KeyCraftImeService : InputMethodService(),
             return
         }
         val ic = currentInputConnection ?: return
-        val selected = ic.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
+        if (hasSelection) {
             ic.commitText("", 1)
+            hasSelection = false
         } else {
             ic.deleteSurroundingTextInCodePoints(1, 0)
         }
-        if (currentWord.isNotEmpty()) currentWord = currentWord.dropLast(1) else syncPreviousWord()
+        if (currentWord.isNotEmpty()) {
+            currentWord = currentWord.dropLast(1)
+        } else if (previousWord.isNotEmpty()) {
+            previousWord = ""
+        }
     }
 
     private fun handleDeleteWord(settings: KeyboardSettings) {

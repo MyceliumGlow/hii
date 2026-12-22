@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.KeyboardSettings
@@ -365,6 +369,19 @@ private fun ShufflerSiteRow(
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
+                if (site.apiKey.isNotBlank() || site.userId.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                    ) {
+                        Text(
+                            text = "Auth",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
             val meta = when {
                 site.tags.isNotBlank() -> "Tags: ${site.tags}"
@@ -418,6 +435,9 @@ private fun ShufflerSiteDialog(
     var endpoint by remember { mutableStateOf(initial?.endpoint ?: "") }
     var tags by remember { mutableStateOf(initial?.tags ?: "") }
     var jsonFieldHint by remember { mutableStateOf(initial?.jsonFieldHint ?: "") }
+    var apiKey by remember { mutableStateOf(initial?.apiKey ?: "") }
+    var userId by remember { mutableStateOf(initial?.userId ?: "") }
+    var showApiKey by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var testSuccess by remember { mutableStateOf(false) }
@@ -544,13 +564,47 @@ private fun ShufflerSiteDialog(
                     )
                 }
 
+                if (selectedKind.requiresEndpoint) {
+                    OutlinedTextField(
+                        value = userId,
+                        onValueChange = { userId = it },
+                        label = { Text("User ID (optional)") },
+                        placeholder = { Text("Sent as user_id= or {user_id}") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("site_dialog_userid_input")
+                    )
+
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key (optional)") },
+                        placeholder = { Text("Sent as api_key= or {api_key}") },
+                        supportingText = { Text("Stored locally on this device · sent only to this endpoint") },
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showApiKey) "Hide API key" else "Show API key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("site_dialog_apikey_input")
+                    )
+                }
+
                 OutlinedButton(
                     onClick = {
                         errorText = null
                         testStatus = null
                         if (selectedKind.requiresEndpoint) {
                             val err = RandomThemeRepository.validateSiteUrl(
-                                endpoint.replace("{tag}", "test").replace("{page}", "1")
+                                RandomThemeRepository.sanitizePlaceholders(endpoint)
                             )
                             if (err != null) {
                                 errorText = err
@@ -564,6 +618,8 @@ private fun ShufflerSiteDialog(
                             endpoint = if (selectedKind.requiresEndpoint) endpoint.trim() else "",
                             tags = tags.trim(),
                             jsonFieldHint = if (selectedKind == ShufflerSiteKind.CUSTOM_JSON) jsonFieldHint.trim() else "",
+                            apiKey = if (selectedKind.requiresEndpoint) apiKey.trim() else "",
+                            userId = if (selectedKind.requiresEndpoint) userId.trim() else "",
                             enabled = true,
                             isBuiltIn = false
                         )
@@ -617,7 +673,7 @@ private fun ShufflerSiteDialog(
                 onClick = {
                     if (selectedKind.requiresEndpoint) {
                         val err = RandomThemeRepository.validateSiteUrl(
-                            endpoint.replace("{tag}", "test").replace("{page}", "1")
+                            RandomThemeRepository.sanitizePlaceholders(endpoint)
                         )
                         if (err != null) {
                             errorText = err
@@ -631,6 +687,8 @@ private fun ShufflerSiteDialog(
                         endpoint = if (selectedKind.requiresEndpoint) endpoint.trim() else "",
                         tags = tags.trim(),
                         jsonFieldHint = if (selectedKind == ShufflerSiteKind.CUSTOM_JSON) jsonFieldHint.trim() else "",
+                        apiKey = if (selectedKind.requiresEndpoint) apiKey.trim() else "",
+                        userId = if (selectedKind.requiresEndpoint) userId.trim() else "",
                         enabled = initial?.enabled ?: true,
                         isBuiltIn = initial?.isBuiltIn ?: false
                     )
