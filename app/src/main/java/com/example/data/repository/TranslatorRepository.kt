@@ -1,6 +1,9 @@
 package com.example.data.repository
 
+import android.content.Context
 import android.util.Log
+import com.example.appcheck.configureAppCheck
+import com.example.appcheck.ensureFirebaseInitialized
 import com.example.data.model.SupportedLanguages
 import com.example.data.model.TranslateTone
 import com.google.firebase.Firebase
@@ -47,7 +50,7 @@ sealed interface TranslateUiState {
     data class Error(val message: String) : TranslateUiState
 }
 
-class TranslatorRepository {
+class TranslatorRepository(private val context: Context) {
 
     private val systemPrompt = content {
         text(
@@ -118,6 +121,16 @@ class TranslatorRepository {
         }
 
         emit(TranslateUiState.Loading)
+
+        if (!ensureFirebaseInitialized(context)) {
+            emit(
+                TranslateUiState.Error(
+                    "Translator could not start because Firebase isn't configured in this build (missing google-services.json)."
+                )
+            )
+            return@flow
+        }
+        configureAppCheck(context, null)
 
         try {
             val result = try {

@@ -82,7 +82,7 @@ enum class ShufflerSiteKind(
     ARTIC("Art Institute", "Fine Art"),
     NASA("NASA", "Space"),
     WIKIMEDIA("Wikimedia", "Scenery"),
-    CUSTOM_JSON("Custom JSON API", "Custom", requiresEndpoint = true),
+    CUSTOM_JSON("Custom Feed / Web", "Feed", requiresEndpoint = true),
     CUSTOM_IMAGE("Direct Image URL", "Direct", requiresEndpoint = true)
 }
 

@@ -3,8 +3,13 @@ package com.example.ui.keyboard
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,7 +40,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -138,6 +145,12 @@ fun KeyboardView(
                 )
         )
 
+        val layerMod = if (settings.backdropBlurDp > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .then(blurModifier)
+        } else Modifier
+
         if (customBitmap != null) {
             Image(
                 bitmap = customBitmap,
@@ -147,7 +160,7 @@ fun KeyboardView(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(androidx.compose.ui.graphics.RectangleShape)
-                    .then(blurModifier)
+                    .then(layerMod)
             )
             Box(
                 modifier = Modifier
@@ -166,7 +179,7 @@ fun KeyboardView(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(androidx.compose.ui.graphics.RectangleShape)
-                    .then(blurModifier)
+                    .then(layerMod)
             )
             Box(
                 modifier = Modifier
@@ -199,7 +212,11 @@ fun KeyboardView(
                 )
             }
 
-            AnimatedVisibility(visible = activePanel == KeyboardPanel.TRANSLATOR) {
+            AnimatedVisibility(
+                visible = activePanel == KeyboardPanel.TRANSLATOR,
+                enter = fadeIn(tween(95)) + expandVertically(tween(115, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(65)) + shrinkVertically(tween(85, easing = FastOutSlowInEasing))
+            ) {
                 TranslatorBar(
                     sourceLangCode = settings.sourceLangCode,
                     targetLangCode = settings.targetLangCode,
@@ -223,7 +240,10 @@ fun KeyboardView(
             val mainBody: @Composable (Modifier) -> Unit = { bodyMod ->
                 AnimatedContent(
                     targetState = activePanel,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = {
+                        (fadeIn(tween(85, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(55, easing = LinearEasing))).using(null)
+                    },
                     label = "keyboard_panel_switch",
                     modifier = bodyMod
                 ) { panel ->

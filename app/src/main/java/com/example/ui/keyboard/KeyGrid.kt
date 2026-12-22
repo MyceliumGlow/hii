@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -274,6 +275,7 @@ fun KeyGrid(
     val spaceCursorStepPx = with(density) { 11.dp.toPx() }
     val swipeWordThresholdPx = with(density) { 36.dp.toPx() }
     val altCellWidthPx = with(density) { 38.dp.toPx() }
+    val glideActivatePx = with(density) { 48.dp.toPx() }
 
     val rows = remember(keyPage, settings.layoutType) {
         when (keyPage) {
@@ -440,29 +442,14 @@ fun KeyGrid(
                                                     .coerceIn(0, altCount - 1)
                                                 state.selectedAltIndex = idx
                                                 activeAltSelectedIdx = idx
-                                            } else {
-                                                // Glide trail when dragging smoothly across letters
-                                                if (currentSettings.glideTypingTrail && currentKeyPage == KeyPage.LETTERS &&
-                                                    (change.position - state.downPos).getDistance() > 26f
-                                                ) {
+                                            } else if (currentSettings.glideTypingTrail && currentKeyPage == KeyPage.LETTERS &&
+                                                (change.position - state.downPos).getDistance() > glideActivatePx
+                                            ) {
+                                                // Intentional glide drag (past 48dp) — never fires on fast thumb taps!
+                                                val lastPt = glidePoints.lastOrNull()
+                                                if (lastPt == null || (change.position - lastPt).getDistance() > 14f) {
                                                     glidePoints.add(change.position)
-                                                    if (glidePoints.size > 32) glidePoints.removeAt(0)
-                                                }
-                                                // Allow sliding smoothly onto an adjacent letter before releasing
-                                                val hovered = findKeyAt(change.position)
-                                                if (hovered != null && hovered.kind == HitKeyKind.TEXT && hovered.id != state.key.id) {
-                                                    longPressJobs.remove(change.id)?.cancel()
-                                                    decrementPressed(state.key.id)
-                                                    activePointers[change.id] = state.copy(
-                                                        key = hovered,
-                                                        longPressTriggered = false,
-                                                        selectedAltIndex = -1
-                                                    )
-                                                    incrementPressed(hovered.id)
-                                                    if (currentSettings.keyPopupPreview && hovered.label.length == 1) {
-                                                        previewKey = hovered
-                                                        previewAnchorRect = currentKeyRects[hovered.id]
-                                                    }
+                                                    if (glidePoints.size > 28) glidePoints.removeAt(0)
                                                 }
                                             }
                                         }
@@ -571,7 +558,7 @@ fun KeyGrid(
                             shape = keyShape,
                             height = (keyHeight * 0.78f).coerceAtLeast(36.dp),
                             bgColor = palette.keySurface,
-                            pressed = pressedKeyIds.containsKey(hit.id),
+                            isPressed = { pressedKeyIds.containsKey(hit.id) },
                             modifier = Modifier
                                 .weight(1f)
                                 .onGloballyPositioned { registerKeyBounds(hit, it) }
@@ -589,8 +576,12 @@ fun KeyGrid(
                     val display = if (keyPage == KeyPage.LETTERS && shiftState != ShiftState.OFF) {
                         spec.label.uppercase()
                     } else spec.label
-                    val alts = if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
-                    val hit = HitKeySpec("r0_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    val alts = remember(spec.alternates, shiftState) {
+                        if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
+                    }
+                    val hit = remember(spec.label, display, alts) {
+                        HitKeySpec("r0_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    }
                     keySpecs[hit.id] = hit
                     KeyCapVisual(
                         label = display,
@@ -600,7 +591,7 @@ fun KeyGrid(
                         shape = keyShape,
                         height = keyHeight,
                         bgColor = palette.keySurface,
-                        pressed = pressedKeyIds.containsKey(hit.id),
+                        isPressed = { pressedKeyIds.containsKey(hit.id) },
                         modifier = Modifier
                             .weight(1f)
                             .onGloballyPositioned { registerKeyBounds(hit, it) }
@@ -621,8 +612,12 @@ fun KeyGrid(
                     val display = if (keyPage == KeyPage.LETTERS && shiftState != ShiftState.OFF) {
                         spec.label.uppercase()
                     } else spec.label
-                    val alts = if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
-                    val hit = HitKeySpec("r1_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    val alts = remember(spec.alternates, shiftState) {
+                        if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
+                    }
+                    val hit = remember(spec.label, display, alts) {
+                        HitKeySpec("r1_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    }
                     keySpecs[hit.id] = hit
                     KeyCapVisual(
                         label = display,
@@ -632,7 +627,7 @@ fun KeyGrid(
                         shape = keyShape,
                         height = keyHeight,
                         bgColor = palette.keySurface,
-                        pressed = pressedKeyIds.containsKey(hit.id),
+                        isPressed = { pressedKeyIds.containsKey(hit.id) },
                         modifier = Modifier
                             .weight(1f)
                             .onGloballyPositioned { registerKeyBounds(hit, it) }
@@ -648,15 +643,16 @@ fun KeyGrid(
                 horizontalArrangement = Arrangement.spacedBy(hGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val shiftHit = HitKeySpec("key_shift", HitKeyKind.SHIFT, "")
+                val shiftHit = remember { HitKeySpec("key_shift", HitKeyKind.SHIFT, "") }
                 val shiftHighlighted = keyPage == KeyPage.LETTERS && shiftState != ShiftState.OFF
                 ModifierKeyVisual(
                     bgColor = when {
-                        pressedKeyIds.containsKey(shiftHit.id) -> palette.keyPressed
                         shiftHighlighted -> palette.keyPressed.copy(alpha = 0.85f)
                         settings.keyVisualStyle == KeyVisualStyle.GHOST -> palette.specialKey.copy(alpha = 0.25f)
                         else -> palette.specialKey
                     },
+                    pressedColor = palette.keyPressed,
+                    isPressed = { pressedKeyIds.containsKey(shiftHit.id) },
                     shape = keyShape,
                     height = keyHeight,
                     shadowEnabled = settings.keyShadowEnabled && settings.keyVisualStyle != KeyVisualStyle.GHOST,
@@ -691,8 +687,12 @@ fun KeyGrid(
                     val display = if (keyPage == KeyPage.LETTERS && shiftState != ShiftState.OFF) {
                         spec.label.uppercase()
                     } else spec.label
-                    val alts = if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
-                    val hit = HitKeySpec("r2_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    val alts = remember(spec.alternates, shiftState) {
+                        if (shiftState != ShiftState.OFF) spec.alternates.map { it.uppercase() } else spec.alternates
+                    }
+                    val hit = remember(spec.label, display, alts) {
+                        HitKeySpec("r2_${spec.label}", HitKeyKind.TEXT, display, alts)
+                    }
                     keySpecs[hit.id] = hit
                     KeyCapVisual(
                         label = display,
@@ -702,7 +702,7 @@ fun KeyGrid(
                         shape = keyShape,
                         height = keyHeight,
                         bgColor = palette.keySurface,
-                        pressed = pressedKeyIds.containsKey(hit.id),
+                        isPressed = { pressedKeyIds.containsKey(hit.id) },
                         modifier = Modifier
                             .weight(1f)
                             .onGloballyPositioned { registerKeyBounds(hit, it) }
@@ -710,13 +710,11 @@ fun KeyGrid(
                     )
                 }
 
-                val backspaceHit = HitKeySpec("key_backspace", HitKeyKind.BACKSPACE, "")
+                val backspaceHit = remember { HitKeySpec("key_backspace", HitKeyKind.BACKSPACE, "") }
                 ModifierKeyVisual(
-                    bgColor = when {
-                        pressedKeyIds.containsKey(backspaceHit.id) -> palette.keyPressed
-                        settings.keyVisualStyle == KeyVisualStyle.GHOST -> palette.specialKey.copy(alpha = 0.25f)
-                        else -> palette.specialKey
-                    },
+                    bgColor = if (settings.keyVisualStyle == KeyVisualStyle.GHOST) palette.specialKey.copy(alpha = 0.25f) else palette.specialKey,
+                    pressedColor = palette.keyPressed,
+                    isPressed = { pressedKeyIds.containsKey(backspaceHit.id) },
                     shape = keyShape,
                     height = keyHeight,
                     shadowEnabled = settings.keyShadowEnabled && settings.keyVisualStyle != KeyVisualStyle.GHOST,
@@ -741,13 +739,11 @@ fun KeyGrid(
                 horizontalArrangement = Arrangement.spacedBy(hGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val symHit = HitKeySpec("key_symbols", HitKeyKind.SYMBOLS, "")
+                val symHit = remember { HitKeySpec("key_symbols", HitKeyKind.SYMBOLS, "") }
                 ModifierKeyVisual(
-                    bgColor = when {
-                        pressedKeyIds.containsKey(symHit.id) -> palette.keyPressed
-                        settings.keyVisualStyle == KeyVisualStyle.GHOST -> palette.specialKey.copy(alpha = 0.25f)
-                        else -> palette.specialKey
-                    },
+                    bgColor = if (settings.keyVisualStyle == KeyVisualStyle.GHOST) palette.specialKey.copy(alpha = 0.25f) else palette.specialKey,
+                    pressedColor = palette.keyPressed,
+                    isPressed = { pressedKeyIds.containsKey(symHit.id) },
                     shape = pillShape,
                     height = keyHeight,
                     shadowEnabled = settings.keyShadowEnabled && settings.keyVisualStyle != KeyVisualStyle.GHOST,
@@ -767,13 +763,11 @@ fun KeyGrid(
                 }
 
                 if (settings.combinedEmojiCommaKey && settings.showEmojiKey) {
-                    val emojiCommaHit = HitKeySpec("key_emoji_comma", HitKeyKind.EMOJI_COMMA, ",")
+                    val emojiCommaHit = remember { HitKeySpec("key_emoji_comma", HitKeyKind.EMOJI_COMMA, ",") }
                     ModifierKeyVisual(
-                        bgColor = when {
-                            pressedKeyIds.containsKey(emojiCommaHit.id) -> palette.keyPressed
-                            settings.keyVisualStyle == KeyVisualStyle.GHOST -> palette.specialKey.copy(alpha = 0.25f)
-                            else -> palette.specialKey
-                        },
+                        bgColor = if (settings.keyVisualStyle == KeyVisualStyle.GHOST) palette.specialKey.copy(alpha = 0.25f) else palette.specialKey,
+                        pressedColor = palette.keyPressed,
+                        isPressed = { pressedKeyIds.containsKey(emojiCommaHit.id) },
                         shape = keyShape,
                         height = keyHeight,
                         shadowEnabled = false,
@@ -803,7 +797,9 @@ fun KeyGrid(
                         }
                     }
                 } else {
-                    val commaHit = HitKeySpec("key_comma", HitKeyKind.TEXT, ",", KeyboardLayouts.alternatesMap[","].orEmpty())
+                    val commaHit = remember {
+                        HitKeySpec("key_comma", HitKeyKind.TEXT, ",", KeyboardLayouts.alternatesMap[","].orEmpty())
+                    }
                     KeyCapVisual(
                         label = ",",
                         hint = null,
@@ -812,16 +808,18 @@ fun KeyGrid(
                         shape = keyShape,
                         height = keyHeight,
                         bgColor = palette.specialKey,
-                        pressed = pressedKeyIds.containsKey(commaHit.id),
+                        isPressed = { pressedKeyIds.containsKey(commaHit.id) },
                         modifier = Modifier
                             .weight(0.9f)
                             .onGloballyPositioned { registerKeyBounds(commaHit, it) }
                             .testTag("key_comma")
                     )
                     if (settings.showEmojiKey) {
-                        val emojiHit = HitKeySpec("key_emoji", HitKeyKind.EMOJI, "")
+                        val emojiHit = remember { HitKeySpec("key_emoji", HitKeyKind.EMOJI, "") }
                         ModifierKeyVisual(
-                            bgColor = if (pressedKeyIds.containsKey(emojiHit.id)) palette.keyPressed else palette.specialKey,
+                            bgColor = palette.specialKey,
+                            pressedColor = palette.keyPressed,
+                            isPressed = { pressedKeyIds.containsKey(emojiHit.id) },
                             shape = keyShape,
                             height = keyHeight,
                             shadowEnabled = false,
@@ -842,9 +840,11 @@ fun KeyGrid(
                 }
 
                 if (settings.showGlobeKey) {
-                    val globeHit = HitKeySpec("key_globe", HitKeyKind.GLOBE, "")
+                    val globeHit = remember { HitKeySpec("key_globe", HitKeyKind.GLOBE, "") }
                     ModifierKeyVisual(
-                        bgColor = if (pressedKeyIds.containsKey(globeHit.id)) palette.keyPressed else palette.subtleKey,
+                        bgColor = palette.subtleKey,
+                        pressedColor = palette.keyPressed,
+                        isPressed = { pressedKeyIds.containsKey(globeHit.id) },
                         shape = keyShape,
                         height = keyHeight,
                         shadowEnabled = false,
@@ -868,9 +868,8 @@ fun KeyGrid(
                     !settings.combinedEmojiCommaKey && settings.showEmojiKey && settings.showGlobeKey -> 3.4f
                     else -> 4.8f
                 }
-                val spaceHit = HitKeySpec("key_space", HitKeyKind.SPACE, " ")
-                val spaceBg = when {
-                    pressedKeyIds.containsKey(spaceHit.id) || spaceScrubbingActive -> palette.keyPressed
+                val spaceHit = remember { HitKeySpec("key_space", HitKeyKind.SPACE, " ") }
+                val spaceNormalBg = when {
                     settings.accentSpacebarPill -> palette.accent.copy(alpha = 0.35f)
                     settings.keyVisualStyle == KeyVisualStyle.GHOST -> palette.keySurface.copy(alpha = 0.35f)
                     else -> palette.keySurface
@@ -880,7 +879,12 @@ fun KeyGrid(
                         .weight(spaceWeight)
                         .height(keyHeight)
                         .clip(keyShape)
-                        .background(spaceBg)
+                        .drawBehind {
+                            drawRect(
+                                if (pressedKeyIds.containsKey(spaceHit.id) || spaceScrubbingActive) palette.keyPressed
+                                else spaceNormalBg
+                            )
+                        }
                         .border(
                             width = if (settings.keyBordersEnabled || settings.keyVisualStyle == KeyVisualStyle.OUTLINED) 0.75.dp else 0.dp,
                             color = if (settings.keyBordersEnabled || settings.keyVisualStyle == KeyVisualStyle.OUTLINED) palette.keyBorder else Color.Transparent,
@@ -902,7 +906,9 @@ fun KeyGrid(
                     )
                 }
 
-                val periodHit = HitKeySpec("key_period", HitKeyKind.TEXT, ".", KeyboardLayouts.alternatesMap["."].orEmpty())
+                val periodHit = remember {
+                    HitKeySpec("key_period", HitKeyKind.TEXT, ".", KeyboardLayouts.alternatesMap["."].orEmpty())
+                }
                 KeyCapVisual(
                     label = ".",
                     hint = null,
@@ -911,24 +917,20 @@ fun KeyGrid(
                     shape = keyShape,
                     height = keyHeight,
                     bgColor = palette.specialKey,
-                    pressed = pressedKeyIds.containsKey(periodHit.id),
+                    isPressed = { pressedKeyIds.containsKey(periodHit.id) },
                     modifier = Modifier
                         .weight(0.92f)
                         .onGloballyPositioned { registerKeyBounds(periodHit, it) }
                         .testTag("key_period")
                 )
 
-                val enterHit = HitKeySpec("key_enter", HitKeyKind.ENTER, "")
-                val enterBg = when {
-                    pressedKeyIds.containsKey(enterHit.id) -> palette.keyPressed
-                    settings.accentEnterKey -> palette.accent
-                    else -> palette.specialKey
-                }
-                val enterTint = if (settings.accentEnterKey && !pressedKeyIds.containsKey(enterHit.id)) {
-                    palette.onAccent
-                } else palette.keyText
+                val enterHit = remember { HitKeySpec("key_enter", HitKeyKind.ENTER, "") }
+                val enterNormalBg = if (settings.accentEnterKey) palette.accent else palette.specialKey
+                val enterTint = if (settings.accentEnterKey) palette.onAccent else palette.keyText
                 ModifierKeyVisual(
-                    bgColor = enterBg,
+                    bgColor = enterNormalBg,
+                    pressedColor = palette.keyPressed,
+                    isPressed = { pressedKeyIds.containsKey(enterHit.id) },
                     shape = pillShape,
                     height = keyHeight,
                     shadowEnabled = settings.keyShadowEnabled && settings.keyVisualStyle != KeyVisualStyle.GHOST,
@@ -965,17 +967,14 @@ fun KeyGrid(
             }
         }
 
-        // Single zero-WindowManager floating key preview bubble (120fps graphicsLayer!)
+        // Single zero-shadow-reallocation GPU floating key preview bubble (120fps!)
         val pKey = previewKey
         val pRect = previewAnchorRect
         if (pKey != null && pRect != null && activeAltPopupKey == null) {
             val bubbleW = with(density) { 52.dp.toPx() }
             val bubbleH = with(density) { 58.dp.toPx() }
             val liftPx = with(density) { 6.dp.toPx() }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = palette.keyPressed,
-                shadowElevation = 6.dp,
+            Box(
                 modifier = Modifier
                     .zIndex(10f)
                     .size(width = 52.dp, height = 58.dp)
@@ -983,20 +982,22 @@ fun KeyGrid(
                         translationX = pRect.center.x - bubbleW / 2f
                         translationY = pRect.top - bubbleH - liftPx
                     }
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.specialKey)
+                    .border(1.dp, palette.keyBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = pKey.label,
-                        color = palette.keyText,
-                        fontSize = (settings.keyFontSizeSp + 8f).sp,
-                        fontFamily = palette.fontFamily,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
+                Text(
+                    text = pKey.label,
+                    color = palette.keyText,
+                    fontSize = (settings.keyFontSizeSp + 8f).sp,
+                    fontFamily = palette.fontFamily,
+                    fontWeight = FontWeight.Normal
+                )
             }
         }
 
-        // Single zero-WindowManager long-press alternates strip (slide finger directly onto char & release!)
+        // Single lightweight long-press alternates strip (zero shadow reallocation)
         val aKey = activeAltPopupKey
         val aRect = activeAltAnchorRect
         if (aKey != null && aRect != null && aKey.alternates.isNotEmpty()) {
@@ -1008,40 +1009,35 @@ fun KeyGrid(
             val rootW = rootCoords?.size?.width?.toFloat() ?: stripWPx
             val clampedX = (aRect.center.x - stripWPx / 2f).coerceIn(4f, (rootW - stripWPx - 4f).coerceAtLeast(4f))
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = palette.specialKey,
-                shadowElevation = 10.dp,
+            Row(
                 modifier = Modifier
                     .zIndex(12f)
-                    .offset {
-                        IntOffset(
-                            clampedX.roundToInt(),
-                            (aRect.top - stripHPx - liftPx).roundToInt()
-                        )
+                    .graphicsLayer {
+                        translationX = clampedX
+                        translationY = aRect.top - stripHPx - liftPx
                     }
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.specialKey)
+                    .border(1.dp, palette.keyBorder.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    alts.forEachIndexed { idx, alt ->
-                        val isSelected = idx == activeAltSelectedIdx
-                        Box(
-                            modifier = Modifier
-                                .size(width = cellDp, height = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) palette.accent else Color.Transparent),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = alt,
-                                color = if (isSelected) palette.onAccent else palette.keyText,
-                                fontSize = 18.sp,
-                                fontFamily = palette.fontFamily,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
+                alts.forEachIndexed { idx, alt ->
+                    val isSelected = idx == activeAltSelectedIdx
+                    Box(
+                        modifier = Modifier
+                            .size(width = cellDp, height = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) palette.accent else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = alt,
+                            color = if (isSelected) palette.onAccent else palette.keyText,
+                            fontSize = 18.sp,
+                            fontFamily = palette.fontFamily,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        )
                     }
                 }
             }
@@ -1058,14 +1054,11 @@ private fun KeyCapVisual(
     shape: RoundedCornerShape,
     height: androidx.compose.ui.unit.Dp,
     bgColor: Color,
-    pressed: Boolean,
+    isPressed: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    val bg = when {
-        pressed -> palette.keyPressed
-        settings.keyVisualStyle == KeyVisualStyle.GHOST -> Color.Transparent
-        else -> bgColor
-    }
+    val normalBg = if (settings.keyVisualStyle == KeyVisualStyle.GHOST) Color.Transparent else bgColor
+    val pressedBg = palette.keyPressed
     val borderWidth = when {
         settings.keyVisualStyle == KeyVisualStyle.OUTLINED -> 1.5.dp
         settings.keyVisualStyle == KeyVisualStyle.GHOST -> 0.dp
@@ -1079,7 +1072,10 @@ private fun KeyCapVisual(
             .height(height)
             .then(if (shadowElev > 0.dp) Modifier.shadow(shadowElev, shape) else Modifier)
             .clip(shape)
-            .background(bg)
+            .drawBehind {
+                // Reading pressed state strictly in draw phase avoids recomposing sibling keys!
+                drawRect(if (isPressed()) pressedBg else normalBg)
+            }
             .border(
                 width = borderWidth,
                 color = if (borderWidth > 0.dp) palette.keyBorder else Color.Transparent,
@@ -1114,6 +1110,8 @@ private fun KeyCapVisual(
 @Composable
 private fun ModifierKeyVisual(
     bgColor: Color,
+    pressedColor: Color,
+    isPressed: () -> Boolean,
     shape: androidx.compose.ui.graphics.Shape,
     height: androidx.compose.ui.unit.Dp,
     shadowEnabled: Boolean,
@@ -1126,7 +1124,9 @@ private fun ModifierKeyVisual(
             .height(height)
             .then(if (shadowEnabled) Modifier.shadow(1.dp, shape) else Modifier)
             .clip(shape)
-            .background(bgColor)
+            .drawBehind {
+                drawRect(if (isPressed()) pressedColor else bgColor)
+            }
             .border(
                 width = if (outlinedBorderColor != null) 1.25.dp else 0.dp,
                 color = outlinedBorderColor ?: Color.Transparent,

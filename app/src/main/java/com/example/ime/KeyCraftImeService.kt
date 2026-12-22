@@ -38,6 +38,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.appcheck.configureAppCheck
 import com.example.data.content.WordSuggestions
 import com.example.data.db.KeyCraftDatabase
 import com.example.data.model.BackdropStyle
@@ -89,7 +90,7 @@ class KeyCraftImeService : InputMethodService(),
     private lateinit var pinboardRepo: PinboardRepository
     private lateinit var randomThemeRepo: RandomThemeRepository
     private lateinit var feedback: KeyboardFeedback
-    private val translatorRepo = TranslatorRepository()
+    private lateinit var translatorRepo: TranslatorRepository
 
     private val settingsFlow by lazy {
         settingsRepo.settingsFlow.stateIn(serviceScope, SharingStarted.Eagerly, KeyboardSettings())
@@ -117,12 +118,14 @@ class KeyCraftImeService : InputMethodService(),
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
+        configureAppCheck(applicationContext, null)
         settingsRepo = SettingsRepository(applicationContext)
         pinboardRepo = PinboardRepository(
             applicationContext,
             KeyCraftDatabase.getInstance(applicationContext).keyCraftDao()
         )
         randomThemeRepo = RandomThemeRepository(applicationContext)
+        translatorRepo = TranslatorRepository(applicationContext)
         feedback = KeyboardFeedback(applicationContext)
     }
 

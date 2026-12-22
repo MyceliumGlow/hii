@@ -332,7 +332,8 @@ fun ThemesScreen(
                 onRestoreDefaults = viewModel::restoreDefaultShufflerSites,
                 onTogglePreferLandscape = { enabled ->
                     viewModel.updateSettings { it.copy(preferLandscapeShuffler = enabled) }
-                }
+                },
+                onTestSite = viewModel::testShufflerSite
             )
         }
 
@@ -503,6 +504,15 @@ fun ThemesScreen(
             }
         }
 
+        // Full per-slot RGB & Hex Color Editor
+        item {
+            CustomColorPaletteCard(
+                settings = settings,
+                palette = palette,
+                onUpdateSettings = { transform -> viewModel.updateSettings(transform) }
+            )
+        }
+
         // Custom Accent & Key Visual Style Builder
         item {
             Surface(
@@ -566,6 +576,14 @@ fun ThemesScreen(
                             )
                         }
                     }
+
+                    SliderRow(
+                        label = "Key Corner Radius",
+                        valueText = "${settings.keyCornerRadiusDp.toInt()} dp",
+                        value = settings.keyCornerRadiusDp,
+                        range = 2f..20f,
+                        onValueChange = { v -> viewModel.updateSettings { it.copy(keyCornerRadiusDp = v) } }
+                    )
 
                     ToggleSettingRow(
                         title = "Key Borders",

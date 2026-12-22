@@ -1,6 +1,8 @@
 package com.example.ui.keyboard
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -123,7 +125,10 @@ fun KeyboardToolbar(
         // Center area: word suggestions (3 columns with vertical hairlines) OR pinned tool icons
         AnimatedContent(
             targetState = isTypingWord && settings.showWordSuggestions && activePanel == KeyboardPanel.KEYS,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                (fadeIn(tween(75, easing = LinearEasing)) togetherWith fadeOut(tween(50, easing = LinearEasing)))
+                    .using(null)
+            },
             label = "toolbar_content",
             modifier = Modifier
                 .weight(1f)

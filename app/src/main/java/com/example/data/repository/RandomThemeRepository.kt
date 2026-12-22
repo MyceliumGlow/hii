@@ -100,20 +100,40 @@ class RandomThemeRepository(private val context: Context) {
         preferLandscape = true
     )
 
+    suspend fun testSite(
+        site: ShufflerSite,
+        preferLandscape: Boolean
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val candidates = fetchCandidatesForSite(site, preferLandscape)
+            candidates.size
+        }
+    }
+
     private fun tryDownloadFirstValid(
         candidates: List<RemoteCandidate>,
         site: ShufflerSite,
         preferDark: Boolean
     ): GeneratedThemeData {
+        val referer = runCatching {
+            if (site.endpoint.isNotBlank()) {
+                val uri = URI(site.endpoint.replace("{tag}", "test").replace("{page}", "1"))
+                if (!uri.host.isNullOrBlank()) "https://${uri.host}/" else null
+            } else null
+        }.getOrNull()
         var lastError: Throwable? = null
-        for (candidate in candidates.take(4)) {
+        for (candidate in candidates.take(6)) {
             val attempt = runCatching {
-                val validationError = validateSafeSiteUrl(candidate.url)
+                val validationError = validateSiteUrl(candidate.url)
                 require(validationError == null) { validationError ?: "Invalid image URL" }
 
-                val bytes = downloadBytes(candidate.url, maxBytes = 10 * 1024 * 1024)
+                val bytes = downloadBytes(candidate.url, maxBytes = 12 * 1024 * 1024, referer = referer)
                 val bitmap = decodeCrispBitmap(bytes, maxWidth = 1440, maxHeight = 1440)
                     ?: error("Could not decode downloaded image")
+                if (bitmap.width < 240 || bitmap.height < 180) {
+                    bitmap.recycle()
+                    error("Image too small (${bitmap.width}x${bitmap.height})")
+                }
 
                 val outFile = File(backdropsDir, "active_random_${System.currentTimeMillis()}.jpg")
                 FileOutputStream(outFile).use { fos ->
@@ -157,7 +177,7 @@ class RandomThemeRepository(private val context: Context) {
             ShufflerSiteKind.WIKIMEDIA -> fetchWikimediaCandidates(site, preferLandscape)
             ShufflerSiteKind.CUSTOM_JSON -> fetchCustomJsonCandidates(site)
             ShufflerSiteKind.CUSTOM_IMAGE -> {
-                val err = validateSafeSiteUrl(site.endpoint)
+                val err = validateSiteUrl(site.endpoint)
                 require(err == null) { err ?: "Invalid URL" }
                 listOf(RemoteCandidate(url = site.endpoint.trim(), title = site.name, sourceLabel = site.name))
             }
@@ -204,8 +224,7 @@ class RandomThemeRepository(private val context: Context) {
     }
 
     private fun fetchWaifuImCandidates(site: ShufflerSite, preferLandscape: Boolean): List<RemoteCandidate> {
-        val blockedTags = setOf("oppai", "ero", "ass", "hentai", "milf", "oral", "paizuri", "ecchi")
-        val requested = parseTags(site.tags).map { it.lowercase() }.filter { it !in blockedTags }
+        val requested = parseTags(site.tags).map { it.lowercase() }
         val tag = (requested.ifEmpty { listOf("waifu", "maid", "uniform") }).random()
         val encodedTag = URLEncoder.encode(tag, "UTF-8")
 
@@ -232,10 +251,9 @@ class RandomThemeRepository(private val context: Context) {
     }
 
     private fun fetchSafebooruCandidates(site: ShufflerSite, preferLandscape: Boolean): List<RemoteCandidate> {
-        val blockedTags = setOf("nsfw", "explicit", "nude", "hentai", "porn", "ecchi", "questionable")
         val userTags = parseTags(site.tags)
             .map { it.lowercase().replace(" ", "_") }
-            .filter { it !in blockedTags && !it.startsWith("rating:") }
+            .filter { !it.startsWith("rating:") }
         val chosenTag = userTags.randomOrNull()
         val tagQuery = buildString {
             append("rating:safe")
@@ -276,100 +294,45 @@ class RandomThemeRepository(private val context: Context) {
 
     private fun fetchCustomJsonCandidates(site: ShufflerSite): List<RemoteCandidate> {
         val rawEndpoint = site.endpoint.trim()
-        val err = validateSafeSiteUrl(rawEndpoint)
-        require(err == null) { err ?: "Invalid custom API URL" }
+        val err = validateSiteUrl(rawEndpoint.replace("{tag}", "test").replace("{page}", "1"))
+        require(err == null) { err ?: "Invalid custom URL" }
 
         val tags = parseTags(site.tags)
         val pickedTag = tags.randomOrNull().orEmpty()
-        val resolvedUrl = if (rawEndpoint.contains("{tag}")) {
-            rawEndpoint.replace("{tag}", URLEncoder.encode(pickedTag, "UTF-8"))
-        } else {
-            rawEndpoint
+        val pickedPage = Random.nextInt(1, 6).toString()
+        var resolvedUrl = rawEndpoint
+        if (resolvedUrl.contains("{tag}")) {
+            resolvedUrl = resolvedUrl.replace("{tag}", URLEncoder.encode(pickedTag, "UTF-8"))
         }
-        val errAfter = validateSafeSiteUrl(resolvedUrl)
+        if (resolvedUrl.contains("{page}")) {
+            resolvedUrl = resolvedUrl.replace("{page}", pickedPage)
+        }
+        val errAfter = validateSiteUrl(resolvedUrl)
         require(errAfter == null) { errAfter ?: "Invalid resolved URL" }
 
-        val body = downloadText(resolvedUrl).trim()
-        val urls = mutableListOf<String>()
-        val root: Any = if (body.startsWith("[")) JSONArray(body) else JSONObject(body)
+        val referer = runCatching {
+            val host = URI(resolvedUrl).host
+            if (!host.isNullOrBlank()) "https://$host/" else null
+        }.getOrNull()
+        val response = downloadResponse(resolvedUrl, maxBytes = 4 * 1024 * 1024, referer = referer)
+        val title = if (pickedTag.isNotBlank()) "${site.name} · $pickedTag" else site.name
 
-        val hint = site.jsonFieldHint.trim()
-        if (hint.isNotEmpty()) {
-            extractByDotPath(root, hint)?.takeIf { it.startsWith("https://") }?.let { urls.add(it) }
+        // If the endpoint itself serves an image directly, return it as a single candidate
+        if (response.contentType.lowercase().startsWith("image/")) {
+            return listOf(RemoteCandidate(url = response.finalUrl, title = title, sourceLabel = site.name))
         }
-        if (urls.isEmpty()) {
-            collectSafeImageUrls(root, urls, maxCount = 24)
-        }
+
+        val body = String(response.bytes, Charsets.UTF_8)
+        val urls = ImageFeedParser.extractImageUrls(
+            body = body,
+            contentType = response.contentType,
+            baseUrl = response.finalUrl,
+            dotPathHint = site.jsonFieldHint,
+            maxCount = 36
+        )
         return urls
-            .distinct()
-            .filter { validateSafeSiteUrl(it) == null }
-            .map { url ->
-                val title = if (pickedTag.isNotBlank()) "${site.name} · $pickedTag" else site.name
-                RemoteCandidate(url = url, title = title, sourceLabel = site.name)
-            }
-    }
-
-    private fun extractByDotPath(root: Any, path: String): String? {
-        var current: Any? = root
-        val tokens = path.split(".").flatMap { part ->
-            val bracketIdx = part.indexOf('[')
-            if (bracketIdx >= 0 && part.endsWith("]")) {
-                val key = part.substring(0, bracketIdx)
-                val idx = part.substring(bracketIdx + 1, part.length - 1).toIntOrNull()
-                listOfNotNull(key.takeIf { it.isNotEmpty() }, idx)
-            } else {
-                listOf(part)
-            }
-        }
-        for (tok in tokens) {
-            current = when {
-                tok is Int && current is JSONArray -> current.opt(tok)
-                tok is String && current is JSONObject -> current.opt(tok)
-                tok is String && current is JSONArray && tok.toIntOrNull() != null -> current.opt(tok.toInt())
-                else -> return null
-            }
-        }
-        return (current as? String)?.trim()
-    }
-
-    private fun collectSafeImageUrls(node: Any?, out: MutableList<String>, maxCount: Int) {
-        if (node == null || out.size >= maxCount) return
-        when (node) {
-            is JSONObject -> {
-                val priorityKeys = listOf("url", "file_url", "image_url", "image", "large", "src", "href", "download_url")
-                for (k in priorityKeys) {
-                    val v = node.opt(k)
-                    if (v is String && looksLikeSafeImageUrl(v)) {
-                        out.add(v.trim())
-                        if (out.size >= maxCount) return
-                    }
-                }
-                val keys = node.keys()
-                while (keys.hasNext() && out.size < maxCount) {
-                    val k = keys.next()
-                    val v = node.opt(k)
-                    if (v is JSONObject || v is JSONArray) {
-                        collectSafeImageUrls(v, out, maxCount)
-                    } else if (v is String && looksLikeSafeImageUrl(v)) {
-                        out.add(v.trim())
-                    }
-                }
-            }
-            is JSONArray -> {
-                val limit = node.length().coerceAtMost(40)
-                for (i in 0 until limit) {
-                    if (out.size >= maxCount) return
-                    collectSafeImageUrls(node.opt(i), out, maxCount)
-                }
-            }
-        }
-    }
-
-    private fun looksLikeSafeImageUrl(value: String): Boolean {
-        val trimmed = value.trim()
-        if (!trimmed.startsWith("https://")) return false
-        val lower = trimmed.lowercase().substringBefore('?')
-        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")
+            .filter { validateSiteUrl(it) == null }
+            .map { url -> RemoteCandidate(url = url, title = title, sourceLabel = site.name) }
     }
 
     private fun fetchPicsumCandidates(site: ShufflerSite, preferLandscape: Boolean): List<RemoteCandidate> {
@@ -531,24 +494,38 @@ class RandomThemeRepository(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
+    private data class HttpResponse(
+        val bytes: ByteArray,
+        val contentType: String,
+        val finalUrl: String
+    )
+
     private fun downloadText(urlString: String): String {
         val bytes = downloadBytes(urlString, maxBytes = 2 * 1024 * 1024)
         return String(bytes, Charsets.UTF_8)
     }
 
-    private fun downloadBytes(urlString: String, maxBytes: Int): ByteArray {
+    private fun downloadBytes(urlString: String, maxBytes: Int, referer: String? = null): ByteArray =
+        downloadResponse(urlString, maxBytes, referer).bytes
+
+    private fun downloadResponse(urlString: String, maxBytes: Int, referer: String? = null): HttpResponse {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
-            readTimeout = 12_000
+            readTimeout = 15_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "KeyCraftKeyboard/1.0 (Android)")
-            setRequestProperty("Accept", "*/*")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) KeyCraftKeyboard/1.0")
+            setRequestProperty("Accept", "application/json, application/xml, text/xml, text/html, image/*;q=0.9, */*;q=0.8")
+            if (!referer.isNullOrBlank()) {
+                setRequestProperty("Referer", referer)
+            }
         }
         return try {
             val code = conn.responseCode
             if (code !in 200..299) error("HTTP $code from host")
-            conn.inputStream.use { input ->
+            val contentType = conn.contentType.orEmpty()
+            val finalUrl = conn.url?.toString()?.takeIf { it.startsWith("https://") } ?: urlString
+            val bytes = conn.inputStream.use { input ->
                 val buffer = ByteArrayOutputStream()
                 val chunk = ByteArray(8192)
                 var total = 0
@@ -561,6 +538,7 @@ class RandomThemeRepository(private val context: Context) {
                 }
                 buffer.toByteArray()
             }
+            HttpResponse(bytes = bytes, contentType = contentType, finalUrl = finalUrl)
         } finally {
             conn.disconnect()
         }
@@ -725,21 +703,12 @@ class RandomThemeRepository(private val context: Context) {
     }
 
     companion object {
-        private val blockedDomainKeywords = listOf(
-            "rule34", "gelbooru", "danbooru", "e621", "nhentai", "xbooru", "yande.re",
-            "konachan", "hentai", "pornhub", "xvideos", "xnxx", "nsfw", "r34", "sankaku"
-        )
-
-        fun validateSafeSiteUrl(rawUrl: String): String? {
+        fun validateSiteUrl(rawUrl: String): String? {
             val trimmed = rawUrl.trim()
             if (trimmed.isEmpty()) return "Enter an HTTPS URL"
             if (!trimmed.startsWith("https://")) return "URL must start with https://"
             val host = runCatching { URI(trimmed.replace("{tag}", "test")).host.orEmpty().lowercase() }.getOrDefault("")
             if (host.isBlank()) return "Enter a valid HTTPS URL"
-            val lowerAll = trimmed.lowercase()
-            if (blockedDomainKeywords.any { host.contains(it) || lowerAll.contains("/nsfw/") }) {
-                return "Only safe-for-work image sources are supported"
-            }
             return null
         }
 

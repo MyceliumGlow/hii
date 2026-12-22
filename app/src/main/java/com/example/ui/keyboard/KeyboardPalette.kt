@@ -4,6 +4,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
@@ -18,6 +20,7 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.OutfitFamily
 import com.example.ui.theme.PlusJakartaSansFamily
 
+@Immutable
 data class ResolvedKeyboardPalette(
     val isDark: Boolean,
     val bgStart: Color,
@@ -44,6 +47,27 @@ fun rememberResolvedKeyboardPalette(
     colorScheme: ColorScheme = MaterialTheme.colorScheme
 ): ResolvedKeyboardPalette {
     val systemDark = isSystemInDarkTheme()
+    return remember(
+        systemDark,
+        colorScheme,
+        settings.themeId,
+        settings.useDynamicColor,
+        settings.brightnessMode,
+        settings.backdropStyle,
+        settings.customBackdropUri,
+        settings.keyFontChoice,
+        settings.keySurfaceOpacity,
+        settings.backdropDimAlpha,
+        settings.customAccentArgb,
+        settings.customOnAccentArgb,
+        settings.customBgStartArgb,
+        settings.customBgEndArgb,
+        settings.customKeySurfaceArgb,
+        settings.customSpecialKeyArgb,
+        settings.customKeyTextArgb,
+        settings.customKeyHintArgb,
+        settings.customThemeIsDark
+    ) {
     val preset = KeyboardThemePresets.findById(settings.themeId)
 
     val effectiveDark = when (settings.brightnessMode) {
@@ -113,7 +137,7 @@ fun rememberResolvedKeyboardPalette(
         val text = colorScheme.onSurface
         val hint = colorScheme.onSurfaceVariant
 
-        return ResolvedKeyboardPalette(
+        return@remember ResolvedKeyboardPalette(
             isDark = effectiveDark,
             bgStart = bgBase,
             bgEnd = bgEnd,
@@ -150,7 +174,7 @@ fun rememberResolvedKeyboardPalette(
             ?: if (!themeIsDark) Color(0xFF1A1C22) else Color(0xFFF2F4F8)
         val hint = settings.customKeyHintArgb?.let { Color(it) } ?: text.copy(alpha = 0.72f)
         val subtleRaw = lerpColor(bgStart, keyRaw, 0.45f)
-        return ResolvedKeyboardPalette(
+        return@remember ResolvedKeyboardPalette(
             isDark = themeIsDark,
             bgStart = bgStart,
             bgEnd = bgEnd,
@@ -181,7 +205,7 @@ fun rememberResolvedKeyboardPalette(
     val text = Color(preset.keyTextArgb)
     val hint = Color(preset.keyHintArgb)
 
-    return ResolvedKeyboardPalette(
+    return@remember ResolvedKeyboardPalette(
         isDark = preset.isDark || isAmoled,
         bgStart = bgStart,
         bgEnd = bgEnd,
@@ -200,6 +224,7 @@ fun rememberResolvedKeyboardPalette(
         backdropDimAlpha = if (hasPhotoBackdrop) settings.backdropDimAlpha else 0f,
         fontFamily = fontFamily
     )
+    }
 }
 
 private fun lerpColor(start: Color, end: Color, fraction: Float): Color {

@@ -45,7 +45,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private val database = KeyCraftDatabase.getInstance(application)
     val settingsRepo = SettingsRepository(application)
     val pinboardRepo = PinboardRepository(application, database.keyCraftDao())
-    private val translatorRepo = TranslatorRepository()
+    private val translatorRepo = TranslatorRepository(application)
     val randomThemeRepo = RandomThemeRepository(application)
     private val feedback = KeyboardFeedback(application)
 
@@ -719,6 +719,13 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
             cur.copy(shufflerSites = DefaultShufflerSites.all)
         }
         showMessage("Restored default anime & art sites")
+    }
+
+    suspend fun testShufflerSite(site: ShufflerSite): Result<Int> {
+        if (settings.value.offlineOnlyMode) {
+            return Result.failure(IllegalStateException("Offline-Only Mode is enabled"))
+        }
+        return randomThemeRepo.testSite(site, settings.value.preferLandscapeShuffler)
     }
 
     fun saveCurrentAsCustomTheme(name: String) {

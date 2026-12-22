@@ -42,7 +42,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +69,7 @@ fun ShufflerSitesCard(
     onDeleteSite: (String) -> Unit,
     onRestoreDefaults: () -> Unit,
     onTogglePreferLandscape: (Boolean) -> Unit,
+    onTestSite: suspend (ShufflerSite) -> Result<Int>,
     modifier: Modifier = Modifier
 ) {
     var editingSite by remember { mutableStateOf<ShufflerSite?>(null) }
@@ -241,7 +244,7 @@ fun ShufflerSitesCard(
                 }
                 if (settings.shufflerSites.isEmpty()) {
                     Text(
-                        text = "All sites removed. Add your own safe HTTPS source or tap Defaults.",
+                        text = "All sites removed. Add your own HTTPS source or tap Defaults.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
                         modifier = Modifier.padding(vertical = 4.dp)
@@ -266,6 +269,7 @@ fun ShufflerSitesCard(
         ShufflerSiteDialog(
             initial = null,
             onDismiss = { showAddDialog = false },
+            onTestSite = onTestSite,
             onSave = { site ->
                 onUpsertSite(site)
                 showAddDialog = false
@@ -277,6 +281,7 @@ fun ShufflerSitesCard(
         ShufflerSiteDialog(
             initial = current,
             onDismiss = { editingSite = null },
+            onTestSite = onTestSite,
             onSave = { updated ->
                 onUpsertSite(updated)
                 editingSite = null
@@ -404,14 +409,19 @@ private fun ShufflerSiteRow(
 private fun ShufflerSiteDialog(
     initial: ShufflerSite?,
     onDismiss: () -> Unit,
+    onTestSite: suspend (ShufflerSite) -> Result<Int>,
     onSave: (ShufflerSite) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var selectedKind by remember { mutableStateOf(initial?.kind ?: ShufflerSiteKind.CUSTOM_JSON) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var endpoint by remember { mutableStateOf(initial?.endpoint ?: "") }
     var tags by remember { mutableStateOf(initial?.tags ?: "") }
     var jsonFieldHint by remember { mutableStateOf(initial?.jsonFieldHint ?: "") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var testStatus by remember { mutableStateOf<String?>(null) }
+    var testSuccess by remember { mutableStateOf(false) }
+    var isTesting by remember { mutableStateOf(false) }
 
     val availableKinds = listOf(
         ShufflerSiteKind.WAIFU_PICS,
@@ -477,19 +487,19 @@ private fun ShufflerSiteDialog(
                         label = {
                             Text(
                                 if (selectedKind == ShufflerSiteKind.CUSTOM_IMAGE) "Direct HTTPS Image URL"
-                                else "HTTPS JSON API URL"
+                                else "HTTPS JSON / XML / Web URL"
                             )
                         },
                         placeholder = {
                             Text(
                                 if (selectedKind == ShufflerSiteKind.CUSTOM_IMAGE) "https://example.com/wallpaper.jpg"
-                                else "https://api.waifu.pics/sfw/{tag}"
+                                else "https://example.com/api?tags={tag}&page={page}"
                             )
                         },
                         supportingText = {
                             Text(
-                                if (selectedKind == ShufflerSiteKind.CUSTOM_IMAGE) "Must be a direct safe HTTPS image link"
-                                else "Optional: use {tag} to substitute a random tag below"
+                                if (selectedKind == ShufflerSiteKind.CUSTOM_IMAGE) "Must be a direct HTTPS image link"
+                                else "Auto-parses JSON, XML/RSS & HTML · supports {tag} and {page}"
                             )
                         },
                         singleLine = true,
@@ -526,11 +536,70 @@ private fun ShufflerSiteDialog(
                     OutlinedTextField(
                         value = jsonFieldHint,
                         onValueChange = { jsonFieldHint = it },
-                        label = { Text("JSON image field (optional)") },
-                        placeholder = { Text("e.g. url or results[0].url") },
-                        supportingText = { Text("Leave blank to auto-detect HTTPS image URLs") },
+                        label = { Text("JSON path hint (optional)") },
+                        placeholder = { Text("e.g. url or posts.file_url") },
+                        supportingText = { Text("Leave blank to auto-detect images across JSON, XML or HTML") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        errorText = null
+                        testStatus = null
+                        if (selectedKind.requiresEndpoint) {
+                            val err = RandomThemeRepository.validateSiteUrl(
+                                endpoint.replace("{tag}", "test").replace("{page}", "1")
+                            )
+                            if (err != null) {
+                                errorText = err
+                                return@OutlinedButton
+                            }
+                        }
+                        val draft = ShufflerSite(
+                            id = initial?.id ?: "draft_test",
+                            name = name.trim().ifEmpty { selectedKind.displayName },
+                            kind = selectedKind,
+                            endpoint = if (selectedKind.requiresEndpoint) endpoint.trim() else "",
+                            tags = tags.trim(),
+                            jsonFieldHint = if (selectedKind == ShufflerSiteKind.CUSTOM_JSON) jsonFieldHint.trim() else "",
+                            enabled = true,
+                            isBuiltIn = false
+                        )
+                        isTesting = true
+                        scope.launch {
+                            val result = onTestSite(draft)
+                            isTesting = false
+                            result.onSuccess { count ->
+                                testSuccess = count > 0
+                                testStatus = if (count > 0) "Found $count image ${if (count == 1) "URL" else "URLs"}"
+                                else "Connected, but no usable HTTPS images were found"
+                            }.onFailure { ex ->
+                                testSuccess = false
+                                testStatus = ex.message ?: "Request failed"
+                            }
+                        }
+                    },
+                    enabled = !isTesting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("site_dialog_test_button")
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Testing source…")
+                    } else {
+                        Text("Test Source")
+                    }
+                }
+
+                if (testStatus != null) {
+                    Text(
+                        text = testStatus.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (testSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -547,7 +616,9 @@ private fun ShufflerSiteDialog(
             Button(
                 onClick = {
                     if (selectedKind.requiresEndpoint) {
-                        val err = RandomThemeRepository.validateSafeSiteUrl(endpoint)
+                        val err = RandomThemeRepository.validateSiteUrl(
+                            endpoint.replace("{tag}", "test").replace("{page}", "1")
+                        )
                         if (err != null) {
                             errorText = err
                             return@Button
