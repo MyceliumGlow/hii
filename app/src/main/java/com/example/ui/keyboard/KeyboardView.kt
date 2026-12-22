@@ -2,14 +2,11 @@ package com.example.ui.keyboard
 
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,9 +52,7 @@ import com.example.data.model.KeyboardSettings
 import com.example.data.model.OneHandedSide
 import com.example.data.model.PinboardItem
 import com.example.data.model.ToolbarTool
-import com.example.data.model.TranslateTone
 import com.example.data.repository.RandomThemeRepository
-import com.example.data.repository.TranslateUiState
 
 @Composable
 fun KeyboardView(
@@ -71,8 +66,6 @@ fun KeyboardView(
     isSelectMode: Boolean,
     isListeningVoice: Boolean,
     pinboardItems: List<PinboardItem>,
-    translatorQuery: String,
-    translateState: TranslateUiState,
     onSetActivePanel: (KeyboardPanel) -> Unit,
     onTextCommit: (String) -> Unit,
     onEmojiCommit: (String) -> Unit,
@@ -103,15 +96,6 @@ fun KeyboardView(
     onDeletePinItem: (Long) -> Unit,
     onAddPinItem: (content: String, shortcut: String, isSnippet: Boolean) -> Unit,
     onGrabSystemClipboard: () -> Unit,
-    onTranslatorQueryChange: (String) -> Unit,
-    onTranslatorSourceChange: (String) -> Unit,
-    onTranslatorTargetChange: (String) -> Unit,
-    onTranslatorSwap: () -> Unit,
-    onTranslatorToneChange: (TranslateTone) -> Unit,
-    onTranslatorGo: () -> Unit,
-    onTranslatorPullEditorText: () -> Unit,
-    onTranslatorInsert: (String) -> Unit,
-    onTranslatorSaveToPinboard: (String) -> Unit,
     systemBottomInsetDp: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -197,7 +181,7 @@ fun KeyboardView(
                 .fillMaxWidth()
                 .padding(bottom = settings.bottomPaddingDp.dp + systemBottomInsetDp)
         ) {
-            if (settings.showToolbarStrip && activePanel != KeyboardPanel.TRANSLATOR) {
+            if (settings.showToolbarStrip) {
                 KeyboardToolbar(
                     settings = settings,
                     palette = palette,
@@ -212,35 +196,9 @@ fun KeyboardView(
                 )
             }
 
-            AnimatedVisibility(
-                visible = activePanel == KeyboardPanel.TRANSLATOR,
-                enter = fadeIn(tween(95)) + expandVertically(tween(115, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(65)) + shrinkVertically(tween(85, easing = FastOutSlowInEasing))
-            ) {
-                TranslatorBar(
-                    sourceLangCode = settings.sourceLangCode,
-                    targetLangCode = settings.targetLangCode,
-                    tone = settings.translateTone,
-                    queryText = translatorQuery,
-                    translateState = translateState,
-                    palette = palette,
-                    onQueryChange = onTranslatorQueryChange,
-                    onSelectSourceLang = onTranslatorSourceChange,
-                    onSelectTargetLang = onTranslatorTargetChange,
-                    onSwapLanguages = onTranslatorSwap,
-                    onSelectTone = onTranslatorToneChange,
-                    onTranslateNow = onTranslatorGo,
-                    onPullEditorText = onTranslatorPullEditorText,
-                    onInsertResult = onTranslatorInsert,
-                    onSaveResultToPinboard = onTranslatorSaveToPinboard,
-                    onClose = { onSetActivePanel(KeyboardPanel.KEYS) }
-                )
-            }
-
-            val panelGroup = if (activePanel == KeyboardPanel.TRANSLATOR) KeyboardPanel.KEYS else activePanel
             val mainBody: @Composable (Modifier) -> Unit = { bodyMod ->
                 AnimatedContent(
-                    targetState = panelGroup,
+                    targetState = activePanel,
                     transitionSpec = {
                         (fadeIn(tween(85, easing = FastOutSlowInEasing)) togetherWith
                             fadeOut(tween(55, easing = LinearEasing))).using(null)
@@ -249,7 +207,7 @@ fun KeyboardView(
                     modifier = bodyMod
                 ) { panel ->
                     when (panel) {
-                        KeyboardPanel.KEYS, KeyboardPanel.TRANSLATOR -> KeyGrid(
+                        KeyboardPanel.KEYS -> KeyGrid(
                             settings = settings,
                             palette = palette,
                             shiftState = shiftState,

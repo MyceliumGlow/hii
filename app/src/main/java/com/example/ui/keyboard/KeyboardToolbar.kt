@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +58,6 @@ enum class KeyboardPanel {
     KEYS,
     EMOJI,
     PINBOARD,
-    TRANSLATOR,
     TOOLS,
     TEXT_EDIT,
     NUMPAD
@@ -180,7 +178,7 @@ fun KeyboardToolbar(
                     .mapNotNull { id -> ToolbarTool.entries.firstOrNull { it.id == id } }
                     .ifEmpty {
                         listOf(
-                            ToolbarTool.TRANSLATE,
+                            ToolbarTool.SHUFFLE_THEME,
                             ToolbarTool.PINBOARD,
                             ToolbarTool.EMOJI,
                             ToolbarTool.TEXT_EDIT,
@@ -198,7 +196,6 @@ fun KeyboardToolbar(
                 ) {
                     tools.forEach { tool ->
                         val isActive = when (tool) {
-                            ToolbarTool.TRANSLATE -> activePanel == KeyboardPanel.TRANSLATOR
                             ToolbarTool.PINBOARD -> activePanel == KeyboardPanel.PINBOARD
                             ToolbarTool.EMOJI -> activePanel == KeyboardPanel.EMOJI
                             ToolbarTool.TEXT_EDIT -> activePanel == KeyboardPanel.TEXT_EDIT
@@ -259,7 +256,6 @@ fun KeyboardToolbar(
 }
 
 fun toolbarToolIcon(tool: ToolbarTool): ImageVector = when (tool) {
-    ToolbarTool.TRANSLATE -> Icons.Rounded.Translate
     ToolbarTool.PINBOARD -> Icons.Rounded.ContentPaste
     ToolbarTool.EMOJI -> Icons.Rounded.EmojiEmotions
     ToolbarTool.TEXT_EDIT -> Icons.Rounded.OpenWith

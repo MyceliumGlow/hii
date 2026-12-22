@@ -38,7 +38,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
-import com.example.appcheck.configureAppCheck
 import com.example.data.content.WordSuggestions
 import com.example.data.db.KeyCraftDatabase
 import com.example.data.model.BackdropStyle
@@ -52,8 +51,6 @@ import com.example.data.model.ToolbarTool
 import com.example.data.repository.PinboardRepository
 import com.example.data.repository.RandomThemeRepository
 import com.example.data.repository.SettingsRepository
-import com.example.data.repository.TranslateUiState
-import com.example.data.repository.TranslatorRepository
 import com.example.ui.keyboard.KeyPage
 import com.example.ui.keyboard.KeyboardFeedback
 import com.example.ui.keyboard.KeyboardPanel
@@ -66,7 +63,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -90,7 +86,6 @@ class KeyCraftImeService : InputMethodService(),
     private lateinit var pinboardRepo: PinboardRepository
     private lateinit var randomThemeRepo: RandomThemeRepository
     private lateinit var feedback: KeyboardFeedback
-    private lateinit var translatorRepo: TranslatorRepository
 
     private val settingsFlow by lazy {
         settingsRepo.settingsFlow.stateIn(serviceScope, SharingStarted.Eagerly, KeyboardSettings())
@@ -103,13 +98,10 @@ class KeyCraftImeService : InputMethodService(),
     private var shiftState by mutableStateOf(ShiftState.OFF)
     private var keyPage by mutableStateOf(KeyPage.LETTERS)
     private var isSelectMode by mutableStateOf(false)
-    private var translatorQuery by mutableStateOf("")
-    private val translateState = MutableStateFlow<TranslateUiState>(TranslateUiState.Idle)
     private var currentWord by mutableStateOf("")
     private var previousWord by mutableStateOf("")
     private var fieldIsSensitive by mutableStateOf(false)
     private var navBarBottomInsetPx by mutableIntStateOf(0)
-    private var translationJob: Job? = null
     private var shuffleJob: Job? = null
     private var lastSpaceTapTime = 0L
     private var hasSelection = false
@@ -119,14 +111,12 @@ class KeyCraftImeService : InputMethodService(),
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
-        configureAppCheck(applicationContext, null)
         settingsRepo = SettingsRepository(applicationContext)
         pinboardRepo = PinboardRepository(
             applicationContext,
             KeyCraftDatabase.getInstance(applicationContext).keyCraftDao()
         )
         randomThemeRepo = RandomThemeRepository(applicationContext)
-        translatorRepo = TranslatorRepository(applicationContext)
         feedback = KeyboardFeedback(applicationContext)
     }
 
@@ -136,7 +126,6 @@ class KeyCraftImeService : InputMethodService(),
             setContent {
                 val settings by settingsFlow.collectAsStateWithLifecycle()
                 val pinboardItems by pinboardFlow.collectAsStateWithLifecycle()
-                val transState by translateState.collectAsStateWithLifecycle()
                 val systemDark = isSystemInDarkTheme()
                 val isDark = when (settings.brightnessMode) {
                     ThemeBrightnessMode.SYSTEM -> systemDark
@@ -186,8 +175,6 @@ class KeyCraftImeService : InputMethodService(),
                         isSelectMode = isSelectMode,
                         isListeningVoice = false,
                         pinboardItems = pinboardItems,
-                        translatorQuery = translatorQuery,
-                        translateState = transState,
                         onSetActivePanel = { panel ->
                             if (panel == KeyboardPanel.PINBOARD) {
                                 serviceScope.launch {
@@ -279,44 +266,6 @@ class KeyCraftImeService : InputMethodService(),
                                 pinboardRepo.captureSystemClipboardIfPresent(autoSave = !effectiveSettings.incognitoMode)
                             }
                         },
-                        onTranslatorQueryChange = { translatorQuery = it },
-                        onTranslatorSourceChange = { code ->
-                            serviceScope.launch { settingsRepo.saveSettings { it.copy(sourceLangCode = code) } }
-                        },
-                        onTranslatorTargetChange = { code ->
-                            serviceScope.launch { settingsRepo.saveSettings { it.copy(targetLangCode = code) } }
-                        },
-                        onTranslatorSwap = {
-                            serviceScope.launch {
-                                settingsRepo.saveSettings { s ->
-                                    if (s.sourceLangCode == "auto") {
-                                        s.copy(sourceLangCode = s.targetLangCode, targetLangCode = "en")
-                                    } else {
-                                        s.copy(sourceLangCode = s.targetLangCode, targetLangCode = s.sourceLangCode)
-                                    }
-                                }
-                            }
-                        },
-                        onTranslatorToneChange = { tone ->
-                            serviceScope.launch { settingsRepo.saveSettings { it.copy(translateTone = tone) } }
-                        },
-                        onTranslatorGo = { runTranslation(effectiveSettings) },
-                        onTranslatorPullEditorText = {
-                            if (!fieldIsSensitive) {
-                                val pulled = currentInputConnection?.getSelectedText(0)?.toString()
-                                    ?: currentInputConnection?.getTextBeforeCursor(200, 0)?.toString()
-                                    ?: ""
-                                translatorQuery = pulled.trim()
-                                if (translatorQuery.isNotBlank()) runTranslation(effectiveSettings)
-                            }
-                        },
-                        onTranslatorInsert = { translated ->
-                            currentInputConnection?.commitText(translated, 1)
-                            activePanel = KeyboardPanel.KEYS
-                        },
-                        onTranslatorSaveToPinboard = { translated ->
-                            serviceScope.launch { pinboardRepo.saveClip(translated, isPinned = true, label = "Translation") }
-                        },
                         systemBottomInsetDp = effectiveBottomInset
                     )
                 }
@@ -384,7 +333,6 @@ class KeyCraftImeService : InputMethodService(),
     }
 
     override fun onDestroy() {
-        translationJob?.cancel()
         shuffleJob?.cancel()
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -394,11 +342,6 @@ class KeyCraftImeService : InputMethodService(),
 
     private fun handleCommit(text: String, settings: KeyboardSettings) {
         feedback.performKeyFeedback(settings, isSpecial = false, includeHaptic = false)
-        if (activePanel == KeyboardPanel.TRANSLATOR) {
-            translatorQuery += text
-            if (shiftState == ShiftState.SHIFTED) shiftState = ShiftState.OFF
-            return
-        }
         currentInputConnection?.commitText(text, 1)
         if (text.length == 1 && (text[0].isLetter() || text[0] == '\'')) {
             currentWord += text
@@ -412,10 +355,6 @@ class KeyCraftImeService : InputMethodService(),
 
     private fun handleSpace(settings: KeyboardSettings) {
         feedback.performKeyFeedback(settings, isSpecial = true, includeHaptic = false)
-        if (activePanel == KeyboardPanel.TRANSLATOR) {
-            translatorQuery += " "
-            return
-        }
         val now = System.currentTimeMillis()
         val ic = currentInputConnection
         if (currentWord.startsWith("/") && currentWord.length >= 2) {
@@ -451,13 +390,6 @@ class KeyCraftImeService : InputMethodService(),
 
     private fun handleBackspace(settings: KeyboardSettings) {
         feedback.performKeyFeedback(settings, isSpecial = true, includeHaptic = false)
-        if (activePanel == KeyboardPanel.TRANSLATOR) {
-            if (translatorQuery.isNotEmpty()) {
-                val cp = Character.codePointBefore(translatorQuery, translatorQuery.length)
-                translatorQuery = translatorQuery.dropLast(Character.charCount(cp))
-            }
-            return
-        }
         val ic = currentInputConnection ?: return
         if (hasSelection) {
             ic.commitText("", 1)
@@ -483,10 +415,6 @@ class KeyCraftImeService : InputMethodService(),
 
     private fun handleEnter(settings: KeyboardSettings) {
         feedback.performKeyFeedback(settings, isSpecial = true, includeHaptic = false)
-        if (activePanel == KeyboardPanel.TRANSLATOR) {
-            runTranslation(settings)
-            return
-        }
         sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         currentWord = ""
     }
@@ -504,7 +432,6 @@ class KeyCraftImeService : InputMethodService(),
 
     private fun handleTool(tool: ToolbarTool, settings: KeyboardSettings) {
         when (tool) {
-            ToolbarTool.TRANSLATE -> activePanel = if (activePanel == KeyboardPanel.TRANSLATOR) KeyboardPanel.KEYS else KeyboardPanel.TRANSLATOR
             ToolbarTool.PINBOARD -> activePanel = if (activePanel == KeyboardPanel.PINBOARD) KeyboardPanel.KEYS else KeyboardPanel.PINBOARD
             ToolbarTool.EMOJI -> activePanel = if (activePanel == KeyboardPanel.EMOJI) KeyboardPanel.KEYS else KeyboardPanel.EMOJI
             ToolbarTool.TEXT_EDIT -> activePanel = if (activePanel == KeyboardPanel.TEXT_EDIT) KeyboardPanel.KEYS else KeyboardPanel.TEXT_EDIT
@@ -633,28 +560,6 @@ class KeyCraftImeService : InputMethodService(),
         val trimmed = withoutCurrent.trimEnd()
         previousWord = trimmed.substringAfterLast(' ', trimmed.substringAfterLast('\n', trimmed))
             .trimEnd('.', ',', '!', '?', ';', ':')
-    }
-
-    private fun runTranslation(settings: KeyboardSettings) {
-        val query = translatorQuery.trim()
-        if (query.isEmpty()) return
-        if (settings.offlineOnlyMode) {
-            translateState.value = TranslateUiState.Error(
-                "Offline-Only Mode is on. Disable it in KeyCraft → Privacy to translate."
-            )
-            return
-        }
-        translationJob?.cancel()
-        translationJob = serviceScope.launch {
-            translatorRepo.streamTranslation(
-                text = query,
-                sourceLangCode = settings.sourceLangCode,
-                targetLangCode = settings.targetLangCode,
-                tone = settings.translateTone
-            ).collect { state ->
-                translateState.value = state
-            }
-        }
     }
 
     private fun openCompanionApp() {

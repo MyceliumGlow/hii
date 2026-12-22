@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +65,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +76,8 @@ import com.example.data.model.KeyboardSettings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -121,8 +125,170 @@ private data class ActivePointerState(
     var backspaceRepeated: Boolean = false,
     var longPressTriggered: Boolean = false,
     var committedOnRollover: Boolean = false,
-    var selectedAltIndex: Int = -1
+    var selectedAltSlot: Int = -1
 )
+
+@Immutable
+private data class AltPopupLayout(
+    val slots: List<String?>,
+    val columns: Int,
+    val rows: Int,
+    val defaultSlot: Int,
+    val leftX: Float,
+    val topY: Float,
+    val stripW: Float,
+    val stripH: Float,
+    val cellW: Float,
+    val cellH: Float,
+    val gapX: Float,
+    val gapY: Float,
+    val padH: Float,
+    val padV: Float,
+    val anchorCenterX: Float,
+    val anchorTopY: Float
+) {
+    val stepX: Float get() = cellW + gapX
+    val stepY: Float get() = cellH + gapY
+
+    fun hitTestSlot(pos: Offset): Int {
+        if (slots.isEmpty()) return -1
+        val relX = pos.x - (leftX + padH)
+        val col = floor(relX / stepX).toInt().coerceIn(0, columns - 1)
+        val row = if (rows == 1) {
+            0
+        } else {
+            val bottomRowTopY = topY + padV + (rows - 1) * stepY - gapY * 0.5f
+            if (pos.y >= bottomRowTopY) {
+                rows - 1
+            } else {
+                val relY = pos.y - (topY + padV)
+                floor(relY / stepY).toInt().coerceIn(0, rows - 1)
+            }
+        }
+        val directIdx = row * columns + col
+        if (directIdx in slots.indices && slots[directIdx] != null) return directIdx
+
+        // Snap to nearest populated slot in the same row first
+        var bestIdx = -1
+        var bestDist = Int.MAX_VALUE
+        for (c in 0 until columns) {
+            val idx = row * columns + c
+            if (idx in slots.indices && slots[idx] != null) {
+                val d = abs(c - col)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = idx
+                }
+            }
+        }
+        if (bestIdx >= 0) return bestIdx
+
+        // Fallback: nearest populated slot anywhere in the grid
+        var bestScore = Float.MAX_VALUE
+        for (r in 0 until rows) {
+            for (c in 0 until columns) {
+                val idx = r * columns + c
+                if (idx in slots.indices && slots[idx] != null) {
+                    val d = hypot((c - col).toFloat(), (r - row).toFloat())
+                    if (d < bestScore) {
+                        bestScore = d
+                        bestIdx = idx
+                    }
+                }
+            }
+        }
+        return bestIdx.coerceAtLeast(defaultSlot)
+    }
+}
+
+private fun buildAltPopupLayout(
+    alternates: List<String>,
+    anchorRect: Rect,
+    rootWidthPx: Float,
+    densityPx: Float,
+    hasToolbarHeadroom: Boolean
+): AltPopupLayout {
+    val count = alternates.size
+    val maxCols = 5
+    val rows = when {
+        count <= maxCols -> 1
+        count <= maxCols * 2 -> 2
+        else -> (count + maxCols - 1) / maxCols
+    }
+    val columns = when {
+        rows == 1 -> count.coerceAtLeast(1)
+        else -> ((count + rows - 1) / rows).coerceAtMost(maxCols)
+    }
+
+    val edgePad = 6f * densityPx
+    val padH = 5f * densityPx
+    val padV = 4f * densityPx
+    val gapX = 2f * densityPx
+    val gapY = 2f * densityPx
+    val preferredCellW = 46f * densityPx
+    val preferredCellH = 44f * densityPx
+    val liftPx = 8f * densityPx
+
+    val availableInnerW = (rootWidthPx - edgePad * 2f - padH * 2f - gapX * (columns - 1)).coerceAtLeast(32f * densityPx)
+    val cellW = minOf(preferredCellW, availableInnerW / columns)
+    val cellH = preferredCellH
+
+    val stripW = padH * 2f + columns * cellW + (columns - 1) * gapX
+    val stripH = padV * 2f + rows * cellH + (rows - 1) * gapY
+    val leftX = (anchorRect.center.x - stripW / 2f)
+        .coerceIn(edgePad, (rootWidthPx - stripW - edgePad).coerceAtLeast(edgePad))
+    val minTopY = if (hasToolbarHeadroom) -44f * densityPx else 2f * densityPx
+    val topY = (anchorRect.top - stripH - liftPx).coerceAtLeast(minTopY)
+
+    // Column directly above the held key center so hold+release selects alternates[0] effortlessly
+    val stepX = cellW + gapX
+    val anchorCol = floor((anchorRect.center.x - (leftX + padH)) / stepX)
+        .toInt()
+        .coerceIn(0, columns - 1)
+
+    // Order columns outward from anchorCol: [anchorCol, anchorCol+1, anchorCol-1, anchorCol+2, ...]
+    val colOrder = ArrayList<Int>(columns)
+    colOrder.add(anchorCol)
+    var offset = 1
+    while (colOrder.size < columns) {
+        val right = anchorCol + offset
+        val left = anchorCol - offset
+        if (right < columns) colOrder.add(right)
+        if (left >= 0) colOrder.add(left)
+        offset++
+    }
+
+    // Fill from the bottom row upward, outward from anchorCol on every row
+    val slots = MutableList<String?>(rows * columns) { null }
+    var altIdx = 0
+    for (r in rows - 1 downTo 0) {
+        for (c in colOrder) {
+            if (altIdx < alternates.size) {
+                slots[r * columns + c] = alternates[altIdx++]
+            }
+        }
+    }
+    val defaultSlot = (rows - 1) * columns + anchorCol
+
+    return AltPopupLayout(
+        slots = slots,
+        columns = columns,
+        rows = rows,
+        defaultSlot = defaultSlot,
+        leftX = leftX,
+        topY = topY,
+        stripW = stripW,
+        stripH = stripH,
+        cellW = cellW,
+        cellH = cellH,
+        gapX = gapX,
+        gapY = gapY,
+        padH = padH,
+        padV = padV,
+        anchorCenterX = anchorRect.center.x,
+        anchorTopY = anchorRect.top
+    )
+}
 
 /**
  * High-performance Gboard-style key grid using a single unified multi-touch pointer router,
@@ -212,9 +378,8 @@ fun KeyGrid(
     val previewVisibleState = remember { mutableStateOf(false) }
     val previewLabelState = remember { mutableStateOf("") }
     val previewAnchorState = remember { mutableStateOf(Rect.Zero) }
-    var activeAltPopupKey by remember { mutableStateOf<HitKeySpec?>(null) }
-    var activeAltAnchorRect by remember { mutableStateOf<Rect?>(null) }
-    var activeAltSelectedIdx by remember { mutableIntStateOf(0) }
+    var activeAltPopupLayout by remember { mutableStateOf<AltPopupLayout?>(null) }
+    var activeAltSelectedSlot by remember { mutableIntStateOf(-1) }
 
     val glidePoints = remember { mutableStateListOf<Offset>() }
 
@@ -276,7 +441,6 @@ fun KeyGrid(
 
     val spaceCursorStepPx = with(density) { 11.dp.toPx() }
     val swipeWordThresholdPx = with(density) { 36.dp.toPx() }
-    val altCellWidthPx = with(density) { 38.dp.toPx() }
     val glideActivatePx = with(density) { 48.dp.toPx() }
 
     val rows = remember(keyPage, settings.layoutType) {
@@ -304,19 +468,29 @@ fun KeyGrid(
                     cbCommit(text)
                     if (pendingUpper && currentShift != ShiftState.CAPS_LOCK) pendingUpper = false
                 }
+                fun clearAltPopup() {
+                    activeAltPopupLayout = null
+                    activeAltSelectedSlot = -1
+                }
                 fun handlePointerUp(changeId: PointerId, cancelled: Boolean) {
                     longPressJobs.remove(changeId)?.cancel()
                     val state = activePointers.remove(changeId) ?: return
-                    decrementPressed(state.key.id)
+                    if (!state.committedOnRollover) {
+                        decrementPressed(state.key.id)
+                    }
 
                     if (!cancelled) {
                         when (state.key.kind) {
                             HitKeyKind.TEXT -> {
-                                if (state.longPressTriggered && state.selectedAltIndex >= 0) {
-                                    val alt = state.key.alternates.getOrNull(state.selectedAltIndex)
-                                    if (alt != null) commitAndClearPending(alt)
-                                    activeAltPopupKey = null
-                                    activeAltAnchorRect = null
+                                if (state.longPressTriggered) {
+                                    val layout = activeAltPopupLayout
+                                    val chosen = if (layout != null && state.selectedAltSlot in layout.slots.indices) {
+                                        layout.slots[state.selectedAltSlot]
+                                    } else {
+                                        state.key.alternates.firstOrNull()
+                                    }
+                                    if (chosen != null) commitAndClearPending(chosen)
+                                    clearAltPopup()
                                 } else if (!state.committedOnRollover) {
                                     commitAndClearPending(resolveCommitText(state.key))
                                 }
@@ -352,8 +526,7 @@ fun KeyGrid(
                         }
                         if (state.spaceScrubbing) spaceScrubbingActive = false
                         if (state.longPressTriggered) {
-                            activeAltPopupKey = null
-                            activeAltAnchorRect = null
+                            clearAltPopup()
                         }
                     }
 
@@ -364,13 +537,13 @@ fun KeyGrid(
 
                 awaitEachGesture {
                     while (true) {
-                        val event = awaitPointerEvent()
-                        // Process transitions per pointer so simultaneous DOWN + UP in the same frame never drops a tap!
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        // Process transitions per pointer on the Initial pass for earliest-frame UP/DOWN responsiveness
                         val upChanges = event.changes.filter { !it.pressed && activePointers.containsKey(it.id) }
                         val downChanges = event.changes.filter { it.pressed && !activePointers.containsKey(it.id) }
                         val moveChanges = event.changes.filter { it.pressed && activePointers.containsKey(it.id) }
 
-                        // 1. Handle releases first (keeps ordering crisp when lifting & tapping in one frame)
+                        // 1. Handle releases first so highlights vanish on the exact frame a finger lifts
                         upChanges.forEach { change ->
                             change.consume()
                             handlePointerUp(change.id, cancelled = false)
@@ -381,7 +554,7 @@ fun KeyGrid(
                             val hit = findKeyAt(change.position) ?: return@forEach
                             val rect = currentKeyRects[hit.id]
 
-                            // Commit any earlier held letter/space key in exact press order before starting the new key!
+                            // Commit any earlier held letter/space key AND immediately clear its highlight!
                             if (activePointers.isNotEmpty() && (hit.kind == HitKeyKind.TEXT || hit.kind == HitKeyKind.SPACE || hit.kind == HitKeyKind.ENTER || hit.kind == HitKeyKind.BACKSPACE)) {
                                 activePointers.values.toList().forEach { prev ->
                                     if (!prev.committedOnRollover && !prev.longPressTriggered && !prev.spaceScrubbing) {
@@ -389,10 +562,13 @@ fun KeyGrid(
                                             HitKeyKind.TEXT -> {
                                                 longPressJobs.remove(prev.pointerId)?.cancel()
                                                 prev.committedOnRollover = true
+                                                decrementPressed(prev.key.id)
+                                                previewVisibleState.value = false
                                                 commitAndClearPending(resolveCommitText(prev.key))
                                             }
                                             HitKeyKind.SPACE -> {
                                                 prev.committedOnRollover = true
+                                                decrementPressed(prev.key.id)
                                                 cbSpace()
                                             }
                                             else -> Unit
@@ -481,15 +657,23 @@ fun KeyGrid(
                                     if (hit.alternates.isNotEmpty() && rect != null) {
                                         longPressJobs[change.id]?.cancel()
                                         longPressJobs[change.id] = scope.launch {
-                                            delay(310L)
+                                            delay(280L)
                                             val p = activePointers[change.id] ?: return@launch
                                             if (p.committedOnRollover) return@launch
+                                            val anchor = currentKeyRects[p.key.id] ?: return@launch
+                                            val rootW = rootCoords?.size?.width?.toFloat() ?: size.width.toFloat()
+                                            val layout = buildAltPopupLayout(
+                                                alternates = p.key.alternates,
+                                                anchorRect = anchor,
+                                                rootWidthPx = rootW,
+                                                densityPx = density.density,
+                                                hasToolbarHeadroom = currentSettings.showToolbarStrip
+                                            )
                                             p.longPressTriggered = true
-                                            p.selectedAltIndex = 0
+                                            p.selectedAltSlot = layout.defaultSlot
                                             previewVisibleState.value = false
-                                            activeAltPopupKey = p.key
-                                            activeAltAnchorRect = currentKeyRects[p.key.id]
-                                            activeAltSelectedIdx = 0
+                                            activeAltPopupLayout = layout
+                                            activeAltSelectedSlot = layout.defaultSlot
                                             fireHaptic(isSpecial = true)
                                         }
                                     }
@@ -510,7 +694,7 @@ fun KeyGrid(
                                 HitKeyKind.SPACE -> {
                                     if (currentSettings.spacebarCursorControl && !state.committedOnRollover) {
                                         val deltaTotal = change.position.x - state.downPos.x
-                                        if (!state.spaceScrubbing && kotlin.math.abs(deltaTotal) > spaceCursorStepPx) {
+                                        if (!state.spaceScrubbing && abs(deltaTotal) > spaceCursorStepPx) {
                                             state.spaceScrubbing = true
                                             spaceScrubbingActive = true
                                             state.lastSpaceStepX = change.position.x
@@ -542,13 +726,16 @@ fun KeyGrid(
                                     }
                                 }
                                 HitKeyKind.TEXT -> {
-                                    if (state.longPressTriggered && state.key.alternates.isNotEmpty()) {
-                                        val altCount = state.key.alternates.size.coerceAtMost(8)
-                                        val dx = change.position.x - state.downPos.x
-                                        val idx = ((dx / altCellWidthPx).roundToInt() + altCount / 2)
-                                            .coerceIn(0, altCount - 1)
-                                        state.selectedAltIndex = idx
-                                        activeAltSelectedIdx = idx
+                                    if (state.longPressTriggered) {
+                                        val layout = activeAltPopupLayout
+                                        if (layout != null) {
+                                            val slot = layout.hitTestSlot(change.position)
+                                            if (slot != state.selectedAltSlot) {
+                                                state.selectedAltSlot = slot
+                                                activeAltSelectedSlot = slot
+                                                fireHaptic(isSpecial = false)
+                                            }
+                                        }
                                     } else if (!state.committedOnRollover &&
                                         currentSettings.glideTypingTrail &&
                                         currentKeyPage == KeyPage.LETTERS &&
@@ -565,12 +752,13 @@ fun KeyGrid(
                             }
                         }
 
-                        // Sync active pointer map if system cancelled any pointer silently
+                        // Guarantee zero lingering highlights if no fingers remain down
                         if (event.changes.none { it.pressed }) {
                             activePointers.keys.toList().forEach { id -> handlePointerUp(id, cancelled = true) }
+                            pressedKeyIds.clear()
                             glidePoints.clear()
                             previewVisibleState.value = false
-                            activeAltPopupKey = null
+                            clearAltPopup()
                             spaceScrubbingActive = false
                             break
                         }
@@ -1017,50 +1205,106 @@ fun KeyGrid(
             palette = palette
         )
 
-        // Single lightweight long-press alternates strip (zero shadow reallocation)
-        val aKey = activeAltPopupKey
-        val aRect = activeAltAnchorRect
-        if (aKey != null && aRect != null && aKey.alternates.isNotEmpty()) {
-            val alts = aKey.alternates.take(8)
-            val cellDp = 38.dp
-            val stripWPx = with(density) { (cellDp * alts.size + 8.dp).toPx() }
-            val stripHPx = with(density) { 48.dp.toPx() }
-            val liftPx = with(density) { 8.dp.toPx() }
-            val rootW = rootCoords?.size?.width?.toFloat() ?: stripWPx
-            val clampedX = (aRect.center.x - stripWPx / 2f).coerceIn(4f, (rootW - stripWPx - 4f).coerceAtLeast(4f))
+        // Gboard-style multi-row long-press character selector with 1:1 coordinate accuracy
+        val altLayout = activeAltPopupLayout
+        if (altLayout != null) {
+            AltPopupOverlay(
+                layout = altLayout,
+                selectedSlot = activeAltSelectedSlot,
+                palette = palette
+            )
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier
-                    .zIndex(12f)
-                    .graphicsLayer {
-                        translationX = clampedX
-                        translationY = aRect.top - stripHPx - liftPx
-                    }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.specialKey)
-                    .border(1.dp, palette.keyBorder.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                alts.forEachIndexed { idx, alt ->
-                    val isSelected = idx == activeAltSelectedIdx
+@Composable
+private fun AltPopupOverlay(
+    layout: AltPopupLayout,
+    selectedSlot: Int,
+    palette: ResolvedKeyboardPalette
+) {
+    val density = LocalDensity.current
+    val cellWDp = with(density) { layout.cellW.toDp() }
+    val cellHDp = with(density) { layout.cellH.toDp() }
+    val gapXDp = with(density) { layout.gapX.toDp() }
+    val gapYDp = with(density) { layout.gapY.toDp() }
+    val padHDp = with(density) { layout.padH.toDp() }
+    val padVDp = with(density) { layout.padV.toDp() }
+    val popupShape = RoundedCornerShape(16.dp)
+    val cellShape = RoundedCornerShape(11.dp)
+
+    Column(
+        modifier = Modifier
+            .zIndex(20f)
+            .graphicsLayer {
+                translationX = layout.leftX
+                translationY = layout.topY
+            }
+            .shadow(10.dp, popupShape)
+            .clip(popupShape)
+            .background(palette.specialKey)
+            .border(1.dp, palette.keyBorder.copy(alpha = 0.6f), popupShape)
+            .padding(horizontal = padHDp, vertical = padVDp),
+        verticalArrangement = Arrangement.spacedBy(gapYDp)
+    ) {
+        for (r in 0 until layout.rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gapXDp)) {
+                for (c in 0 until layout.columns) {
+                    val slotIdx = r * layout.columns + c
+                    val glyph = layout.slots.getOrNull(slotIdx)
+                    val isSelected = glyph != null && slotIdx == selectedSlot
+                    val isPrimary = glyph != null && slotIdx == layout.defaultSlot && !isSelected
                     Box(
                         modifier = Modifier
-                            .size(width = cellDp, height = 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) palette.accent else Color.Transparent),
+                            .size(width = cellWDp, height = cellHDp)
+                            .clip(cellShape)
+                            .background(
+                                when {
+                                    isSelected -> palette.accent
+                                    isPrimary -> palette.keySurface.copy(alpha = 0.55f)
+                                    else -> Color.Transparent
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = alt,
-                            color = if (isSelected) palette.onAccent else palette.keyText,
-                            fontSize = 18.sp,
-                            fontFamily = palette.fontFamily,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                        )
+                        if (glyph != null) {
+                            Text(
+                                text = glyph,
+                                color = if (isSelected) palette.onAccent else palette.keyText,
+                                fontSize = if (isSelected) 22.sp else 20.sp,
+                                fontFamily = palette.fontFamily,
+                                fontWeight = if (isSelected || slotIdx == layout.defaultSlot) FontWeight.SemiBold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // Small pointer caret connecting the popup to the held key center when floating above it
+    if (layout.topY + layout.stripH <= layout.anchorTopY + 2f * density.density) {
+        val caretW = 14f * density.density
+        val caretH = 7f * density.density
+        Canvas(
+            modifier = Modifier
+                .zIndex(19f)
+                .size(width = with(density) { caretW.toDp() }, height = with(density) { caretH.toDp() })
+                .graphicsLayer {
+                    translationX = (layout.anchorCenterX - caretW / 2f)
+                        .coerceIn(layout.leftX + 12f * density.density, layout.leftX + layout.stripW - caretW - 12f * density.density)
+                    translationY = layout.topY + layout.stripH - 1f
+                }
+        ) {
+            val path = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width / 2f, size.height)
+                close()
+            }
+            drawPath(path = path, color = palette.specialKey)
         }
     }
 }

@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,8 +88,6 @@ fun PlaygroundScreen(
     val shiftState by viewModel.shiftState.collectAsStateWithLifecycle()
     val keyPage by viewModel.keyPage.collectAsStateWithLifecycle()
     val isSelectMode by viewModel.isSelectMode.collectAsStateWithLifecycle()
-    val translatorQuery by viewModel.translatorQuery.collectAsStateWithLifecycle()
-    val translateState by viewModel.translateState.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val isTypingWord by viewModel.isTypingWord.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
@@ -332,15 +329,6 @@ fun PlaygroundScreen(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             QuickActionPill(
-                                label = "Translate",
-                                icon = Icons.Rounded.Translate,
-                                active = activePanel == KeyboardPanel.TRANSLATOR,
-                                onClick = {
-                                    viewModel.setActivePanel(KeyboardPanel.TRANSLATOR)
-                                    viewModel.pullEditorTextIntoTranslator()
-                                }
-                            )
-                            QuickActionPill(
                                 label = "Pin",
                                 icon = Icons.Rounded.PushPin,
                                 active = false,
@@ -349,6 +337,12 @@ fun PlaygroundScreen(
                                         viewModel.addPinItem(playgroundText.text)
                                     }
                                 }
+                            )
+                            QuickActionPill(
+                                label = "Shuffle",
+                                icon = Icons.Rounded.Shuffle,
+                                active = false,
+                                onClick = { if (!isShufflingTheme) viewModel.shuffleRandomTheme() }
                             )
                         }
 
@@ -537,8 +531,6 @@ fun PlaygroundScreen(
             isSelectMode = isSelectMode,
             isListeningVoice = isListeningVoice,
             pinboardItems = pinboardItems,
-            translatorQuery = translatorQuery,
-            translateState = translateState,
             onSetActivePanel = viewModel::setActivePanel,
             onTextCommit = viewModel::commitText,
             onEmojiCommit = viewModel::commitEmoji,
@@ -561,10 +553,6 @@ fun PlaygroundScreen(
             onSuggestionTap = viewModel::onSuggestionTap,
             onToolbarToolTap = { tool ->
                 when (tool) {
-                    ToolbarTool.TRANSLATE -> {
-                        val next = if (activePanel == KeyboardPanel.TRANSLATOR) KeyboardPanel.KEYS else KeyboardPanel.TRANSLATOR
-                        viewModel.setActivePanel(next)
-                    }
                     ToolbarTool.PINBOARD -> {
                         val next = if (activePanel == KeyboardPanel.PINBOARD) KeyboardPanel.KEYS else KeyboardPanel.PINBOARD
                         viewModel.setActivePanel(next)
@@ -601,16 +589,7 @@ fun PlaygroundScreen(
             onTogglePinItem = viewModel::togglePinItem,
             onDeletePinItem = viewModel::deletePinItem,
             onAddPinItem = { text, shortcut, isSnippet -> viewModel.addPinItem(text, shortcut, isSnippet) },
-            onGrabSystemClipboard = viewModel::captureClipboard,
-            onTranslatorQueryChange = viewModel::setTranslatorQuery,
-            onTranslatorSourceChange = { code -> viewModel.updateSettings { it.copy(sourceLangCode = code) } },
-            onTranslatorTargetChange = { code -> viewModel.updateSettings { it.copy(targetLangCode = code) } },
-            onTranslatorSwap = viewModel::swapTranslatorLanguages,
-            onTranslatorToneChange = { tone -> viewModel.updateSettings { it.copy(translateTone = tone) } },
-            onTranslatorGo = viewModel::triggerTranslation,
-            onTranslatorPullEditorText = viewModel::pullEditorTextIntoTranslator,
-            onTranslatorInsert = viewModel::insertTranslationResult,
-            onTranslatorSaveToPinboard = { result -> viewModel.addPinItem(result, label = "Translation") }
+            onGrabSystemClipboard = viewModel::captureClipboard
         )
     }
 }

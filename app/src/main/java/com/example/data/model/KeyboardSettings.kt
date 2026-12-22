@@ -168,7 +168,6 @@ object DefaultShufflerSites {
 }
 
 enum class ToolbarTool(val id: String, val label: String) {
-    TRANSLATE("translate", "Translate"),
     PINBOARD("pinboard", "Pinboard"),
     EMOJI("emoji", "Emoji"),
     TEXT_EDIT("text_edit", "Text Edit"),
@@ -180,54 +179,6 @@ enum class ToolbarTool(val id: String, val label: String) {
     UNDO("undo", "Undo"),
     SETTINGS("settings", "Settings"),
     INCOGNITO("incognito", "Incognito")
-}
-
-enum class TranslateTone(val label: String, val instruction: String) {
-    NATURAL("Natural", "natural and fluent everyday phrasing"),
-    CASUAL("Casual", "friendly, relaxed conversational tone"),
-    FORMAL("Formal", "polite, professional formal register"),
-    CONCISE("Concise", "short and direct phrasing")
-}
-
-data class LanguageOption(
-    val code: String,
-    val name: String,
-    val nativeLabel: String,
-    val flag: String
-)
-
-object SupportedLanguages {
-    val autoDetect = LanguageOption("auto", "Detect language", "Auto", "🌐")
-
-    val all = listOf(
-        LanguageOption("en", "English", "English", "🇺🇸"),
-        LanguageOption("es", "Spanish", "Español", "🇪🇸"),
-        LanguageOption("tr", "Turkish", "Türkçe", "🇹🇷"),
-        LanguageOption("fr", "French", "Français", "🇫🇷"),
-        LanguageOption("de", "German", "Deutsch", "🇩🇪"),
-        LanguageOption("it", "Italian", "Italiano", "🇮🇹"),
-        LanguageOption("pt", "Portuguese", "Português", "🇧🇷"),
-        LanguageOption("ja", "Japanese", "日本語", "🇯🇵"),
-        LanguageOption("ko", "Korean", "한국어", "🇰🇷"),
-        LanguageOption("zh", "Chinese", "中文", "🇨🇳"),
-        LanguageOption("ar", "Arabic", "العربية", "🇸🇦"),
-        LanguageOption("ru", "Russian", "Русский", "🇷🇺"),
-        LanguageOption("hi", "Hindi", "हिन्दी", "🇮🇳"),
-        LanguageOption("nl", "Dutch", "Nederlands", "🇳🇱"),
-        LanguageOption("pl", "Polish", "Polski", "🇵🇱"),
-        LanguageOption("sv", "Swedish", "Svenska", "🇸🇪"),
-        LanguageOption("el", "Greek", "Ελληνικά", "🇬🇷"),
-        LanguageOption("uk", "Ukrainian", "Українська", "🇺🇦"),
-        LanguageOption("vi", "Vietnamese", "Tiếng Việt", "🇻🇳"),
-        LanguageOption("id", "Indonesian", "Bahasa", "🇮🇩"),
-        LanguageOption("th", "Thai", "ไทย", "🇹🇭"),
-        LanguageOption("he", "Hebrew", "עברית", "🇮🇱")
-    )
-
-    val sourceOptions = listOf(autoDetect) + all
-
-    fun findByCode(code: String): LanguageOption =
-        if (code == "auto") autoDetect else all.firstOrNull { it.code == code } ?: all.first()
 }
 
 data class KeyboardSettings(
@@ -296,17 +247,13 @@ data class KeyboardSettings(
     val soundEnabled: Boolean = false,
     val soundVolume: Float = 0.4f,
 
-    // Emoji & Pinboard & Translator
+    // Emoji & Pinboard
     val emojiSize: EmojiSizeOption = EmojiSizeOption.NORMAL,
     val emojiColumns: Int = 8,
     val recentEmojis: List<String> = listOf("😊", "😂", "❤️", "🔥", "👍", "✨", "🎉", "🙏", "😎", "🥺", "💯", "🚀"),
     val autoSaveClipboard: Boolean = true,
-    val sourceLangCode: String = "auto",
-    val targetLangCode: String = "es",
-    val translateTone: TranslateTone = TranslateTone.NATURAL,
-    val autoSaveTranslations: Boolean = false,
     val pinnedToolbarTools: List<String> = listOf(
-        ToolbarTool.TRANSLATE.id,
+        ToolbarTool.SHUFFLE_THEME.id,
         ToolbarTool.PINBOARD.id,
         ToolbarTool.EMOJI.id,
         ToolbarTool.TEXT_EDIT.id,

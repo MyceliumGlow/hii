@@ -24,8 +24,6 @@ import com.example.data.model.ToolbarTool
 import com.example.data.repository.PinboardRepository
 import com.example.data.repository.RandomThemeRepository
 import com.example.data.repository.SettingsRepository
-import com.example.data.repository.TranslateUiState
-import com.example.data.repository.TranslatorRepository
 import com.example.ui.keyboard.KeyPage
 import com.example.ui.keyboard.KeyboardFeedback
 import com.example.ui.keyboard.KeyboardPanel
@@ -45,7 +43,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private val database = KeyCraftDatabase.getInstance(application)
     val settingsRepo = SettingsRepository(application)
     val pinboardRepo = PinboardRepository(application, database.keyCraftDao())
-    private val translatorRepo = TranslatorRepository(application)
     val randomThemeRepo = RandomThemeRepository(application)
     private val feedback = KeyboardFeedback(application)
 
@@ -59,7 +56,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val initialPlaygroundSample =
-        "Tap keys below, drag spacebar to move cursor, or open Translate ✨"
+        "Tap keys below, drag spacebar to move cursor, or hold O for 9 ✨"
     private val _playgroundText = MutableStateFlow(
         TextFieldValue(
             text = initialPlaygroundSample,
@@ -82,12 +79,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private val _isSelectMode = MutableStateFlow(false)
     val isSelectMode: StateFlow<Boolean> = _isSelectMode.asStateFlow()
 
-    private val _translatorQuery = MutableStateFlow("")
-    val translatorQuery: StateFlow<String> = _translatorQuery.asStateFlow()
-
-    private val _translateState = MutableStateFlow<TranslateUiState>(TranslateUiState.Idle)
-    val translateState: StateFlow<TranslateUiState> = _translateState.asStateFlow()
-
     private val _suggestions = MutableStateFlow(listOf("I", "The", "Hey"))
     val suggestions: StateFlow<List<String>> = _suggestions.asStateFlow()
 
@@ -100,7 +91,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private val _isShufflingTheme = MutableStateFlow(false)
     val isShufflingTheme: StateFlow<Boolean> = _isShufflingTheme.asStateFlow()
 
-    private var translationJob: Job? = null
     private var shuffleJob: Job? = null
     private var lastSpaceTapTime = 0L
 
@@ -164,12 +154,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         val curSettings = settings.value
         feedback.performKeyFeedback(curSettings, isSpecial = false, includeHaptic = false)
 
-        if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
-            _translatorQuery.value = _translatorQuery.value + chunk
-            if (_shiftState.value == ShiftState.SHIFTED) _shiftState.value = ShiftState.OFF
-            return
-        }
-
         pushUndo()
         val cur = _playgroundText.value
         val start = cur.selection.min.coerceIn(0, cur.text.length)
@@ -195,11 +179,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     fun onSpace() {
         val curSettings = settings.value
         feedback.performKeyFeedback(curSettings, isSpecial = true, includeHaptic = false)
-
-        if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
-            _translatorQuery.value = _translatorQuery.value + " "
-            return
-        }
 
         val currentWord = extractCurrentWord(_playgroundText.value)
         if (currentWord.startsWith("/") && currentWord.length >= 2) {
@@ -250,10 +229,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     fun onEnter() {
         val curSettings = settings.value
         feedback.performKeyFeedback(curSettings, isSpecial = true, includeHaptic = false)
-        if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
-            triggerTranslation()
-            return
-        }
         pushUndo()
         val cur = _playgroundText.value
         val start = cur.selection.min.coerceIn(0, cur.text.length)
@@ -268,12 +243,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     fun onBackspace() {
         feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
-        if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
-            if (_translatorQuery.value.isNotEmpty()) {
-                _translatorQuery.value = dropLastCodePoint(_translatorQuery.value)
-            }
-            return
-        }
         val cur = _playgroundText.value
         if (cur.text.isEmpty()) return
         pushUndo()
@@ -293,10 +262,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     fun onDeleteWord() {
         feedback.performKeyFeedback(settings.value, isSpecial = true, includeHaptic = false)
-        if (_activePanel.value == KeyboardPanel.TRANSLATOR) {
-            _translatorQuery.value = _translatorQuery.value.trimEnd().substringBeforeLast(" ", "")
-            return
-        }
         val cur = _playgroundText.value
         val start = cur.selection.min.coerceIn(0, cur.text.length)
         if (start == 0) return
@@ -498,76 +463,13 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setTranslatorQuery(text: String) {
-        _translatorQuery.value = text
-    }
-
-    fun pullEditorTextIntoTranslator() {
-        val cur = _playgroundText.value
-        val candidate = if (!cur.selection.collapsed) {
-            cur.text.substring(cur.selection.min, cur.selection.max)
-        } else {
-            cur.text
-        }
-        _translatorQuery.value = candidate.trim()
-        if (_translatorQuery.value.isNotBlank()) triggerTranslation()
-    }
-
-    fun swapTranslatorLanguages() {
-        val cur = settings.value
-        if (cur.sourceLangCode == "auto") {
-            updateSettings { it.copy(sourceLangCode = cur.targetLangCode, targetLangCode = "en") }
-        } else {
-            updateSettings { it.copy(sourceLangCode = cur.targetLangCode, targetLangCode = cur.sourceLangCode) }
-        }
-    }
-
-    fun triggerTranslation() {
-        val query = _translatorQuery.value.trim()
-        if (query.isEmpty()) {
-            _translateState.value = TranslateUiState.Idle
-            return
-        }
-        val curSettings = settings.value
-        if (curSettings.offlineOnlyMode) {
-            _translateState.value = TranslateUiState.Error(
-                "Offline-Only Mode is on. Disable it in Customize → Privacy to translate."
-            )
-            return
-        }
-        translationJob?.cancel()
-        translationJob = viewModelScope.launch {
-            translatorRepo.streamTranslation(
-                text = query,
-                sourceLangCode = curSettings.sourceLangCode,
-                targetLangCode = curSettings.targetLangCode,
-                tone = curSettings.translateTone
-            ).collect { state ->
-                _translateState.value = state
-                if (state is TranslateUiState.Success && curSettings.autoSaveTranslations && !curSettings.incognitoMode) {
-                    pinboardRepo.saveClip(
-                        content = state.text,
-                        label = "${curSettings.sourceLangCode.uppercase()}→${curSettings.targetLangCode.uppercase()}"
-                    )
-                }
-            }
-        }
-    }
-
     fun wipeAllLocalData() {
         viewModelScope.launch {
             pinboardRepo.wipeAllLocalData()
             settingsRepo.resetToDefaults()
             undoStack.clear()
-            _translatorQuery.value = ""
-            _translateState.value = TranslateUiState.Idle
             showMessage("All local data wiped")
         }
-    }
-
-    fun insertTranslationResult(text: String) {
-        _activePanel.value = KeyboardPanel.KEYS
-        commitText(text)
     }
 
     fun saveCustomBackdropFromUri(uri: Uri) {
@@ -864,11 +766,6 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         var start = cursor
         while (start > 0 && !value.text[start - 1].isWhitespace()) start--
         return value.text.substring(start, cursor)
-    }
-
-    private fun dropLastCodePoint(text: String): String {
-        if (text.isEmpty()) return text
-        return text.substring(0, prevGraphemeIndex(text, text.length))
     }
 
     private fun prevGraphemeIndex(text: String, cursor: Int): Int {

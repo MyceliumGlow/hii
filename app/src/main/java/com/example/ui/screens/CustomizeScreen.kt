@@ -27,15 +27,12 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,9 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EmojiSizeOption
 import com.example.data.model.KeyFontChoice
 import com.example.data.model.KeyboardLayoutType
-import com.example.data.model.SupportedLanguages
 import com.example.data.model.ToolbarTool
-import com.example.data.model.TranslateTone
 import com.example.ime.KeyboardSystemBridge
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -75,8 +70,6 @@ fun CustomizeScreen(
     val imeEnabled = remember(settings) { KeyboardSystemBridge.isKeyboardEnabled(context) }
     val imeActive = remember(settings) { KeyboardSystemBridge.isKeyboardActive(context) }
 
-    var showSourceMenu by remember { mutableStateOf(false) }
-    var showTargetMenu by remember { mutableStateOf(false) }
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -94,7 +87,7 @@ fun CustomizeScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Fine-tune geometry, fonts, gestures, haptics, toolbar & translator",
+                    text = "Fine-tune geometry, fonts, gestures, haptics & toolbar",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -166,7 +159,7 @@ fun CustomizeScreen(
                 )
                 ToggleSettingRow(
                     title = "Offline-Only Mode",
-                    subtitle = "Disables cloud translation so nothing ever leaves your device",
+                    subtitle = "Blocks all outbound network calls so nothing leaves your device",
                     checked = settings.offlineOnlyMode,
                     onCheckedChange = { c -> viewModel.updateSettings { it.copy(offlineOnlyMode = c) } }
                 )
@@ -472,85 +465,6 @@ fun CustomizeScreen(
                     value = settings.emojiColumns.toFloat(),
                     range = 6f..9f,
                     onValueChange = { v -> viewModel.updateSettings { it.copy(emojiColumns = v.toInt()) } }
-                )
-            }
-        }
-
-        // Translator Preferences
-        item {
-            SectionCard(
-                title = "Built-In Translator Defaults",
-                icon = Icons.Rounded.Translate
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { showSourceMenu = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val src = SupportedLanguages.findByCode(settings.sourceLangCode)
-                            Text("${src.flag} ${src.nativeLabel}")
-                        }
-                        DropdownMenu(expanded = showSourceMenu, onDismissRequest = { showSourceMenu = false }) {
-                            SupportedLanguages.sourceOptions.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text("${option.flag} ${option.name}") },
-                                    onClick = {
-                                        viewModel.updateSettings { it.copy(sourceLangCode = option.code) }
-                                        showSourceMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { showTargetMenu = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            val dst = SupportedLanguages.findByCode(settings.targetLangCode)
-                            Text("${dst.flag} ${dst.nativeLabel}")
-                        }
-                        DropdownMenu(expanded = showTargetMenu, onDismissRequest = { showTargetMenu = false }) {
-                            SupportedLanguages.all.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text("${option.flag} ${option.name}") },
-                                    onClick = {
-                                        viewModel.updateSettings { it.copy(targetLangCode = option.code) }
-                                        showTargetMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Default Translation Tone",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TranslateTone.entries.forEach { tone ->
-                        FilterChip(
-                            selected = settings.translateTone == tone,
-                            onClick = { viewModel.updateSettings { it.copy(translateTone = tone) } },
-                            label = { Text(tone.label) }
-                        )
-                    }
-                }
-
-                ToggleSettingRow(
-                    title = "Auto-Save Translations to Pinboard",
-                    checked = settings.autoSaveTranslations,
-                    onCheckedChange = { c -> viewModel.updateSettings { it.copy(autoSaveTranslations = c) } }
                 )
             }
         }

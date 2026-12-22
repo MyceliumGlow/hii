@@ -23,7 +23,6 @@ import com.example.data.model.OneHandedSide
 import com.example.data.model.ShufflerSite
 import com.example.data.model.ShufflerSiteKind
 import com.example.data.model.ThemeBrightnessMode
-import com.example.data.model.TranslateTone
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -102,10 +101,6 @@ class SettingsRepository(private val context: Context) {
         val EMOJI_COLUMNS = intPreferencesKey("emoji_columns")
         val RECENT_EMOJIS = stringPreferencesKey("recent_emojis")
         val AUTO_SAVE_CLIPBOARD = booleanPreferencesKey("auto_save_clipboard")
-        val SOURCE_LANG = stringPreferencesKey("source_lang")
-        val TARGET_LANG = stringPreferencesKey("target_lang")
-        val TRANSLATE_TONE = stringPreferencesKey("translate_tone")
-        val AUTO_SAVE_TRANSLATIONS = booleanPreferencesKey("auto_save_translations")
         val PINNED_TOOLS = stringPreferencesKey("pinned_tools")
     }
 
@@ -214,11 +209,6 @@ class SettingsRepository(private val context: Context) {
                 ?.takeIf { it.isNotEmpty() }
                 ?: defaults.recentEmojis,
             autoSaveClipboard = prefs[Keys.AUTO_SAVE_CLIPBOARD] ?: defaults.autoSaveClipboard,
-            sourceLangCode = prefs[Keys.SOURCE_LANG] ?: defaults.sourceLangCode,
-            targetLangCode = prefs[Keys.TARGET_LANG] ?: defaults.targetLangCode,
-            translateTone = prefs[Keys.TRANSLATE_TONE]?.let { runCatching { TranslateTone.valueOf(it) }.getOrNull() }
-                ?: defaults.translateTone,
-            autoSaveTranslations = prefs[Keys.AUTO_SAVE_TRANSLATIONS] ?: defaults.autoSaveTranslations,
             pinnedToolbarTools = prefs[Keys.PINNED_TOOLS]
                 ?.split(",")
                 ?.filter { it.isNotBlank() }
@@ -298,10 +288,6 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.EMOJI_COLUMNS] = s.emojiColumns
         prefs[Keys.RECENT_EMOJIS] = s.recentEmojis.joinToString("|")
         prefs[Keys.AUTO_SAVE_CLIPBOARD] = s.autoSaveClipboard
-        prefs[Keys.SOURCE_LANG] = s.sourceLangCode
-        prefs[Keys.TARGET_LANG] = s.targetLangCode
-        prefs[Keys.TRANSLATE_TONE] = s.translateTone.name
-        prefs[Keys.AUTO_SAVE_TRANSLATIONS] = s.autoSaveTranslations
         prefs[Keys.PINNED_TOOLS] = s.pinnedToolbarTools.joinToString(",")
     }
 
